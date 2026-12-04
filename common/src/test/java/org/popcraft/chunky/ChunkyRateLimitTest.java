@@ -23,6 +23,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -89,6 +90,33 @@ public class ChunkyRateLimitTest {
         }
     }
 
+    @Test(timeout = 5000)
+    public void pausedTaskDoesNotCountChunkWhoseGenerationWasNeverAdmitted() throws Exception {
+        final CompletableFuture<Boolean> chunkGenerated = new CompletableFuture<>();
+        try (final Fixture fixture = new Fixture(chunkGenerated)) {
+            final Selection selection = Selection.builder(fixture.chunky, fixture.world)
+                    .radiusX(16)
+                    .shape("square")
+                    .build();
+
+            assertEquals(TaskStart.Result.STARTED,
+                    fixture.chunky.startGenerationTask(new GenerationTask(fixture.chunky, selection)));
+            assertTrue(fixture.world.chunkCheckRequested.await(1, TimeUnit.SECONDS));
+            assertTrue(fixture.chunky.stopGenerationTask(fixture.world.getName(), false));
+
+            chunkGenerated.complete(false);
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName())
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+
+            assertFalse(fixture.world.generationRequested.get());
+            assertFalse(fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName()));
+            assertEquals("0", load(fixture.taskFile()).getProperty("chunks"));
+        }
+    }
+
     private static Properties load(final Path path) throws IOException {
         final Properties properties = new Properties();
         try (final var input = Files.newInputStream(path)) {
@@ -103,8 +131,12 @@ public class ChunkyRateLimitTest {
         private final Chunky chunky;
 
         private Fixture() throws IOException {
+            this(CompletableFuture.completedFuture(false));
+        }
+
+        private Fixture(final CompletableFuture<Boolean> chunkGenerated) throws IOException {
             directory = Files.createTempDirectory("chunky-rate-limit-");
-            world = new TestWorld(directory);
+            world = new TestWorld(directory, chunkGenerated);
             final TestConfig config = new TestConfig(directory);
             chunky = new Chunky(new TestServer(world, config), config);
         }
@@ -160,16 +192,24 @@ public class ChunkyRateLimitTest {
 
     private static final class TestWorld implements World {
         private final Path directory;
+        private final CompletableFuture<Boolean> chunkGenerated;
+        private final CountDownLatch chunkCheckRequested = new CountDownLatch(1);
         private final CountDownLatch chunkRequested = new CountDownLatch(1);
+        private final AtomicBoolean generationRequested = new AtomicBoolean();
 
-        private TestWorld(final Path directory) {
+        private TestWorld(final Path directory, final CompletableFuture<Boolean> chunkGenerated) {
             this.directory = directory;
+            this.chunkGenerated = chunkGenerated;
         }
 
         @Override public String getName() { return "world"; }
         @Override public String getKey() { return "minecraft:overworld"; }
-        @Override public CompletableFuture<Boolean> isChunkGenerated(final int x, final int z) { return CompletableFuture.completedFuture(false); }
+        @Override public CompletableFuture<Boolean> isChunkGenerated(final int x, final int z) {
+            chunkCheckRequested.countDown();
+            return chunkGenerated;
+        }
         @Override public CompletableFuture<Void> getChunkAtAsync(final int x, final int z) {
+            generationRequested.set(true);
             chunkRequested.countDown();
             return CompletableFuture.completedFuture(null);
         }

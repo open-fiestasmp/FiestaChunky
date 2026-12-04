@@ -234,14 +234,17 @@ public class GenerationTask implements Runnable {
                             isChunkGenerated = selection.world().isChunkGenerated(chunk.x(), chunk.z());
                         }
                         isChunkGenerated
-                                .thenCompose(generated -> admission.start(Boolean.TRUE.equals(generated),
-                                        () -> selection.world().getChunkAtAsync(chunk.x(), chunk.z())))
-                                .whenComplete((ignored, throwable) -> {
+                                .thenCompose(generated -> {
+                                    final TaskAdmission.Request<Void> request = admission.start(Boolean.TRUE.equals(generated),
+                                            () -> selection.world().getChunkAtAsync(chunk.x(), chunk.z()));
+                                    return request.future().thenApply(ignored -> request.admitted());
+                                })
+                                .whenComplete((admitted, throwable) -> {
                                     try {
                                         if (throwable != null) {
                                             asyncFailure.compareAndSet(null, throwable);
                                             stop(false);
-                                        } else {
+                                        } else if (Boolean.TRUE.equals(admitted)) {
                                             update(chunk.x(), chunk.z(), true);
                                         }
                                     } catch (Throwable failure) {

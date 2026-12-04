@@ -7,11 +7,11 @@ final class TaskAdmission {
     private volatile boolean stopped;
     private volatile boolean cancelled;
 
-    synchronized <T> CompletableFuture<T> start(final boolean alreadyGenerated, final Supplier<CompletableFuture<T>> generation) {
-        if (stopped || alreadyGenerated) {
-            return CompletableFuture.completedFuture(null);
+    synchronized <T> Request<T> start(final boolean alreadyGenerated, final Supplier<CompletableFuture<T>> generation) {
+        if (stopped) {
+            return new Request<>(false, CompletableFuture.completedFuture(null));
         }
-        return generation.get();
+        return new Request<>(true, alreadyGenerated ? CompletableFuture.completedFuture(null) : generation.get());
     }
 
     synchronized void stop(final boolean cancelled) {
@@ -25,5 +25,8 @@ final class TaskAdmission {
 
     boolean isCancelled() {
         return cancelled;
+    }
+
+    record Request<T>(boolean admitted, CompletableFuture<T> future) {
     }
 }
