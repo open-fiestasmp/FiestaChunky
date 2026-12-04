@@ -178,6 +178,32 @@ public class Chunky {
         taskLifecycle.finishEventsComplete(world);
     }
 
+    public boolean updateTaskRateLimit(final World world, final int limit) {
+        synchronized (taskLifecycleLock) {
+            final GenerationTask generationTask = generationTasks.get(world.getName());
+            if (generationTask != null) {
+                generationTask.getRateLimiter().setLimit(limit);
+                return true;
+            }
+            if (!taskProcessLock.tryAcquire()) {
+                return false;
+            }
+            try {
+                if (!taskLoader.reload()) {
+                    return false;
+                }
+                final Optional<GenerationTask> savedTask = taskLoader.loadTask(world);
+                if (savedTask.isPresent() && !savedTask.get().isCancelled()) {
+                    savedTask.get().getRateLimiter().setLimit(limit);
+                    taskLoader.saveTask(savedTask.get());
+                }
+                return true;
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
+    }
+
     public boolean stopGenerationTask(final String world, final boolean cancelled) {
         synchronized (taskLifecycleLock) {
             final GenerationTask task = generationTasks.get(world);
