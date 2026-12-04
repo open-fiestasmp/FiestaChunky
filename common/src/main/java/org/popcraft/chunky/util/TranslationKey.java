@@ -28,6 +28,7 @@ public final class TranslationKey {
     public static final String FORMAT_CONFIRM = "format_confirm";
     public static final String FORMAT_CONTINUE = "format_continue";
     public static final String FORMAT_CONTINUE_NO_TASKS = "format_continue_no_tasks";
+    public static final String FORMAT_CONTINUE_FAILED = "format_continue_failed";
     public static final String FORMAT_TRIM_CONFIRM = "format_trim_confirm";
     public static final String FORMAT_TRIM_CONFIRM_INSIDE = "format_trim_confirm_inside";
     public static final String FORMAT_TRIM_CONFIRM_INHABITED = "format_trim_confirm_inhabited";
@@ -40,6 +41,7 @@ public final class TranslationKey {
     public static final String FORMAT_RADIUS = "format_radius";
     public static final String FORMAT_RELOAD = "format_reload";
     public static final String FORMAT_RELOAD_TASKS_RUNNING = "format_reload_tasks_running";
+    public static final String FORMAT_RELOAD_TASKS_FAILED = "format_reload_tasks_failed";
     public static final String FORMAT_SELECTION = "format_selection";
     public static final String FORMAT_SELECTION_CENTER = "format_selection_center";
     public static final String FORMAT_SELECTION_RADII = "format_selection_radii";
@@ -52,6 +54,8 @@ public final class TranslationKey {
     public static final String FORMAT_START_CONFIRM = "format_start_confirm";
     public static final String FORMAT_START_DISK = "format_start_disk";
     public static final String FORMAT_START_LIMIT = "format_start_limit";
+    public static final String FORMAT_START_BUSY = "format_start_busy";
+    public static final String FORMAT_START_REJECTED = "format_start_rejected";
     public static final String FORMAT_STARTED_ALREADY = "format_started_already";
     public static final String FORMAT_WORLD = "format_world";
     public static final String FORMAT_WORLDBORDER_TOO_LARGE = "format_worldborder_too_large";
@@ -93,6 +97,9 @@ public final class TranslationKey {
     public static final String TASK_TRIM = "task_trim";
     public static final String TASK_TRIM_UPDATE = "task_trim_update";
     public static final String TASK_DONE = "task_done";
+    public static final String TASK_GENERATION_FAILED = "task_generation_failed";
+    public static final String TASK_GENERATION_UNCERTAIN = "task_generation_uncertain";
+    public static final String TASK_SAVE_FAILED = "task_save_failed";
     public static final String TASK_STOPPED = "task_stopped";
     public static final String TASK_UPDATE = "task_update";
     public static final String WRAP_BOTH = "wrap_both";
