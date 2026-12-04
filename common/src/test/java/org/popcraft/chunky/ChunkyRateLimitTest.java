@@ -9,6 +9,7 @@ import org.popcraft.chunky.platform.Server;
 import org.popcraft.chunky.platform.World;
 import org.popcraft.chunky.platform.util.Location;
 import org.popcraft.chunky.util.TaskProcessLock;
+import org.popcraft.chunky.util.TaskStart;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,6 +21,8 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -59,6 +62,30 @@ public class ChunkyRateLimitTest {
                 assertFalse(fixture.chunky.updateTaskRateLimit(fixture.world, 77));
                 assertArrayEquals(before, Files.readAllBytes(taskFile));
             }
+        }
+    }
+
+    @Test(timeout = 5000)
+    public void savedTaskContinuesGeneratingAfterReload() throws Exception {
+        try (final Fixture fixture = new Fixture()) {
+            final Selection selection = Selection.builder(fixture.chunky, fixture.world)
+                    .radiusX(16)
+                    .shape("square")
+                    .build();
+            final GenerationTask task = new GenerationTask(fixture.chunky, selection);
+            task.getRateLimiter().setLimit(1);
+            fixture.chunky.getTaskLoader().saveTask(task, 0, 0);
+
+            assertEquals(TaskStart.Result.STARTED, fixture.chunky.continueGenerationTask(fixture.world));
+            assertTrue(fixture.world.chunkRequested.await(3, TimeUnit.SECONDS));
+
+            fixture.chunky.stopGenerationTask(fixture.world.getName(), false);
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName())
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertFalse(fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName()));
         }
     }
 
@@ -133,6 +160,7 @@ public class ChunkyRateLimitTest {
 
     private static final class TestWorld implements World {
         private final Path directory;
+        private final CountDownLatch chunkRequested = new CountDownLatch(1);
 
         private TestWorld(final Path directory) {
             this.directory = directory;
@@ -141,7 +169,10 @@ public class ChunkyRateLimitTest {
         @Override public String getName() { return "world"; }
         @Override public String getKey() { return "minecraft:overworld"; }
         @Override public CompletableFuture<Boolean> isChunkGenerated(final int x, final int z) { return CompletableFuture.completedFuture(false); }
-        @Override public CompletableFuture<Void> getChunkAtAsync(final int x, final int z) { return CompletableFuture.completedFuture(null); }
+        @Override public CompletableFuture<Void> getChunkAtAsync(final int x, final int z) {
+            chunkRequested.countDown();
+            return CompletableFuture.completedFuture(null);
+        }
         @Override public UUID getUUID() { return new UUID(0, 0); }
         @Override public int getSeaLevel() { return 63; }
         @Override public Location getSpawn() { return null; }

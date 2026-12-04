@@ -53,7 +53,9 @@ public class GenerationTask implements Runnable {
         this(chunky, selection);
         this.chunkIterator = ChunkIteratorFactory.getChunkIterator(selection, count);
         this.finishedChunks.set(count);
-        this.admission.stop(cancelled);
+        if (cancelled) {
+            this.admission.stop(true);
+        }
         this.continued = true;
         this.prevTime = time;
     }
