@@ -1,6 +1,7 @@
 package org.popcraft.chunky;
 
 import org.junit.Test;
+import org.popcraft.chunky.iterator.PatternType;
 import org.popcraft.chunky.platform.Border;
 import org.popcraft.chunky.platform.Config;
 import org.popcraft.chunky.platform.Player;
@@ -8,6 +9,8 @@ import org.popcraft.chunky.platform.Sender;
 import org.popcraft.chunky.platform.Server;
 import org.popcraft.chunky.platform.World;
 import org.popcraft.chunky.platform.util.Location;
+import org.popcraft.chunky.util.ChunkCoordinate;
+import org.popcraft.chunky.util.Parameter;
 import org.popcraft.chunky.util.TaskProcessLock;
 import org.popcraft.chunky.util.TaskStart;
 
@@ -21,9 +24,11 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -69,10 +74,7 @@ public class ChunkyRateLimitTest {
     @Test(timeout = 5000)
     public void savedTaskContinuesGeneratingAfterReload() throws Exception {
         try (final Fixture fixture = new Fixture()) {
-            final Selection selection = Selection.builder(fixture.chunky, fixture.world)
-                    .radiusX(16)
-                    .shape("square")
-                    .build();
+            final Selection selection = selection(fixture);
             final GenerationTask task = new GenerationTask(fixture.chunky, selection);
             task.getRateLimiter().setLimit(1);
             fixture.chunky.getTaskLoader().saveTask(task, 0, 0);
@@ -94,27 +96,117 @@ public class ChunkyRateLimitTest {
     public void pausedTaskDoesNotCountChunkWhoseGenerationWasNeverAdmitted() throws Exception {
         final CompletableFuture<Boolean> chunkGenerated = new CompletableFuture<>();
         try (final Fixture fixture = new Fixture(chunkGenerated)) {
-            final Selection selection = Selection.builder(fixture.chunky, fixture.world)
-                    .radiusX(16)
-                    .shape("square")
-                    .build();
+            assertStoppedBeforeChunkAdmission(fixture, false);
+        }
+    }
+
+    @Test(timeout = 5000)
+    public void cancelledTaskDoesNotCountChunkWhoseGenerationWasNeverAdmitted() throws Exception {
+        final CompletableFuture<Boolean> chunkGenerated = new CompletableFuture<>();
+        try (final Fixture fixture = new Fixture(chunkGenerated)) {
+            assertStoppedBeforeChunkAdmission(fixture, true);
+        }
+    }
+
+    @Test(timeout = 5000)
+    public void pauseKeepsProgressForChunkGenerationAlreadyAdmitted() throws Exception {
+        final CompletableFuture<Void> generation = new CompletableFuture<>();
+        try (final Fixture fixture = new Fixture(CompletableFuture.completedFuture(false), generation)) {
+            final Selection selection = selection(fixture, 0);
 
             assertEquals(TaskStart.Result.STARTED,
                     fixture.chunky.startGenerationTask(new GenerationTask(fixture.chunky, selection)));
-            assertTrue(fixture.world.chunkCheckRequested.await(1, TimeUnit.SECONDS));
+            assertTrue(fixture.world.chunkRequested.await(1, TimeUnit.SECONDS));
             assertTrue(fixture.chunky.stopGenerationTask(fixture.world.getName(), false));
 
-            chunkGenerated.complete(false);
-            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName())
-                    && System.nanoTime() < deadline) {
-                Thread.sleep(10);
+            generation.complete(null);
+            awaitTaskFinish(fixture);
+
+            assertEquals("1", load(fixture.taskFile()).getProperty("chunks"));
+        }
+    }
+
+    @Test(timeout = 5000)
+    public void pauseSavesOnlyContiguousProgressWhenChunkChecksFinishOutOfOrder() throws Exception {
+        try (final Fixture fixture = new Fixture(new CompletableFuture<>(), CompletableFuture.completedFuture(null), true, 8)) {
+            final Selection selection = selection(fixture);
+            assertEquals(TaskStart.Result.STARTED,
+                    fixture.chunky.startGenerationTask(new GenerationTask(fixture.chunky, selection)));
+            assertTrue(fixture.world.chunkCheckRequested.await(1, TimeUnit.SECONDS));
+            assertTrue(fixture.world.generationRequests.await(1, TimeUnit.SECONDS));
+
+            final ChunkCoordinate firstChunk = fixture.world.checkedChunks.get(0);
+            assertTrue(fixture.chunky.stopGenerationTask(fixture.world.getName(), false));
+            fixture.world.chunkGenerated.complete(false);
+            awaitTaskFinish(fixture);
+
+            final Properties saved = load(fixture.taskFile());
+            assertEquals("0", saved.getProperty("chunks"));
+            assertEquals("1", saved.getProperty("progress-version"));
+
+            assertEquals(TaskStart.Result.STARTED, fixture.chunky.continueGenerationTask(fixture.world));
+            assertTrue(fixture.world.resumedChunkCheck.await(1, TimeUnit.SECONDS));
+            assertEquals(firstChunk, fixture.world.checkedChunks.get(9));
+            awaitTaskFinish(fixture);
+        }
+    }
+
+    @Test
+    public void legacySavedProgressRestartsFromTheBeginning() throws Exception {
+        try (final Fixture fixture = new Fixture()) {
+            fixture.saveTask(8);
+            final Properties properties = load(fixture.taskFile());
+            properties.setProperty("chunks", "8");
+            properties.setProperty("time", "5678");
+            properties.remove("progress-version");
+            try (final var output = Files.newOutputStream(fixture.taskFile())) {
+                properties.store(output, null);
             }
 
-            assertFalse(fixture.world.generationRequested.get());
-            assertFalse(fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName()));
-            assertEquals("0", load(fixture.taskFile()).getProperty("chunks"));
+            assertTrue(fixture.chunky.getTaskLoader().reload());
+            final GenerationTask task = fixture.chunky.getTaskLoader().loadTask(fixture.world).orElseThrow();
+            assertEquals(0, task.getCount());
+            assertEquals(0, task.getTotalTime());
         }
+    }
+
+    private static void assertStoppedBeforeChunkAdmission(final Fixture fixture, final boolean cancelled) throws Exception {
+        final Selection selection = selection(fixture);
+
+        assertEquals(TaskStart.Result.STARTED,
+                fixture.chunky.startGenerationTask(new GenerationTask(fixture.chunky, selection)));
+        assertTrue(fixture.world.chunkCheckRequested.await(1, TimeUnit.SECONDS));
+        assertTrue(fixture.chunky.stopGenerationTask(fixture.world.getName(), cancelled));
+
+        fixture.world.chunkGenerated.complete(false);
+        awaitTaskFinish(fixture);
+
+        assertFalse(fixture.world.generationRequested.get());
+        final Properties task = load(fixture.taskFile());
+        assertEquals("0", task.getProperty("chunks"));
+        assertEquals(String.valueOf(cancelled), task.getProperty("cancelled"));
+    }
+
+    private static void awaitTaskFinish(final Fixture fixture) throws InterruptedException {
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName())
+                && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertFalse(fixture.chunky.getGenerationTasks().containsKey(fixture.world.getName()));
+    }
+
+    private static Selection selection(final Fixture fixture) {
+        return selection(fixture, 16);
+    }
+
+    private static Selection selection(final Fixture fixture, final double radius) {
+        return Selection.builder(fixture.chunky, fixture.world)
+                .radiusX(radius)
+                .radiusZ(radius)
+                .pattern(Parameter.of(PatternType.STRIP))
+                .shape("rectangle")
+                .build();
     }
 
     private static Properties load(final Path path) throws IOException {
@@ -131,12 +223,21 @@ public class ChunkyRateLimitTest {
         private final Chunky chunky;
 
         private Fixture() throws IOException {
-            this(CompletableFuture.completedFuture(false));
+            this(CompletableFuture.completedFuture(false), CompletableFuture.completedFuture(null), false, 1);
         }
 
         private Fixture(final CompletableFuture<Boolean> chunkGenerated) throws IOException {
+            this(chunkGenerated, CompletableFuture.completedFuture(null), false, 1);
+        }
+
+        private Fixture(final CompletableFuture<Boolean> chunkGenerated, final CompletableFuture<Void> generation) throws IOException {
+            this(chunkGenerated, generation, false, 1);
+        }
+
+        private Fixture(final CompletableFuture<Boolean> chunkGenerated, final CompletableFuture<Void> generation,
+                        final boolean firstCheckOnly, final int expectedGenerationRequests) throws IOException {
             directory = Files.createTempDirectory("chunky-rate-limit-");
-            world = new TestWorld(directory, chunkGenerated);
+            world = new TestWorld(directory, chunkGenerated, generation, firstCheckOnly, expectedGenerationRequests);
             final TestConfig config = new TestConfig(directory);
             chunky = new Chunky(new TestServer(world, config), config);
         }
@@ -193,25 +294,45 @@ public class ChunkyRateLimitTest {
     private static final class TestWorld implements World {
         private final Path directory;
         private final CompletableFuture<Boolean> chunkGenerated;
+        private final CompletableFuture<Void> generation;
         private final CountDownLatch chunkCheckRequested = new CountDownLatch(1);
         private final CountDownLatch chunkRequested = new CountDownLatch(1);
+        private final CountDownLatch generationRequests;
+        private final CountDownLatch resumedChunkCheck = new CountDownLatch(1);
+        private final boolean firstCheckOnly;
+        private final AtomicInteger chunkCheckCount = new AtomicInteger();
+        private final List<ChunkCoordinate> checkedChunks = new CopyOnWriteArrayList<>();
         private final AtomicBoolean generationRequested = new AtomicBoolean();
 
-        private TestWorld(final Path directory, final CompletableFuture<Boolean> chunkGenerated) {
+        private TestWorld(final Path directory, final CompletableFuture<Boolean> chunkGenerated,
+                          final CompletableFuture<Void> generation, final boolean firstCheckOnly,
+                          final int expectedGenerationRequests) {
             this.directory = directory;
             this.chunkGenerated = chunkGenerated;
+            this.generation = generation;
+            this.firstCheckOnly = firstCheckOnly;
+            this.generationRequests = new CountDownLatch(expectedGenerationRequests);
         }
 
         @Override public String getName() { return "world"; }
         @Override public String getKey() { return "minecraft:overworld"; }
         @Override public CompletableFuture<Boolean> isChunkGenerated(final int x, final int z) {
-            chunkCheckRequested.countDown();
-            return chunkGenerated;
+            final int check = chunkCheckCount.getAndIncrement();
+            checkedChunks.add(new ChunkCoordinate(x, z));
+            if (check == 0) {
+                chunkCheckRequested.countDown();
+                return chunkGenerated;
+            }
+            if (check == 9) {
+                resumedChunkCheck.countDown();
+            }
+            return firstCheckOnly ? CompletableFuture.completedFuture(false) : chunkGenerated;
         }
         @Override public CompletableFuture<Void> getChunkAtAsync(final int x, final int z) {
             generationRequested.set(true);
             chunkRequested.countDown();
-            return CompletableFuture.completedFuture(null);
+            generationRequests.countDown();
+            return generation;
         }
         @Override public UUID getUUID() { return new UUID(0, 0); }
         @Override public int getSeaLevel() { return 63; }

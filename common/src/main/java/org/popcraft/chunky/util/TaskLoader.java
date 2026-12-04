@@ -93,8 +93,9 @@ public class TaskLoader {
                 .pattern(Parameter.of(pattern, file))
                 .shape(shape)
                 .rateLimit(rateLimit);
-        final long chunks = Input.tryLong(task.getProperty(TaskProperty.CHUNKS.key())).orElse(0L);
-        final long time = Input.tryLong(task.getProperty(TaskProperty.TIME.key())).orElse(0L);
+        final boolean currentProgress = "1".equals(task.getProperty(TaskProperty.PROGRESS_VERSION.key()));
+        final long chunks = currentProgress ? Input.tryLong(task.getProperty(TaskProperty.CHUNKS.key())).orElse(0L) : 0L;
+        final long time = currentProgress ? Input.tryLong(task.getProperty(TaskProperty.TIME.key())).orElse(0L) : 0L;
         final GenerationTask generationTask = new GenerationTask(chunky, selection.build(), chunks, time, cancelled);
         generationTask.setOwner(task.getProperty(TaskProperty.OWNER.key()));
         return Optional.of(generationTask);
@@ -148,6 +149,7 @@ public class TaskLoader {
         }
         properties.setProperty(TaskProperty.SHAPE.key(), shape);
         properties.setProperty(TaskProperty.RATE_LIMIT.key(), String.valueOf(task.getRateLimiter().getLimit()));
+        properties.setProperty(TaskProperty.PROGRESS_VERSION.key(), "1");
         properties.setProperty(TaskProperty.CHUNKS.key(), String.valueOf(count));
         properties.setProperty(TaskProperty.TIME.key(), String.valueOf(time));
         writeTask(world, properties);
@@ -223,6 +225,7 @@ public class TaskLoader {
         PATTERN("pattern"),
         CSV("csv"),
         RATE_LIMIT("rate-limit"),
+        PROGRESS_VERSION("progress-version"),
         CHUNKS("chunks"),
         TIME("time");
 

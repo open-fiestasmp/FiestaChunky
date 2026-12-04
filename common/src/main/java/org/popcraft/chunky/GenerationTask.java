@@ -20,7 +20,10 @@ import org.popcraft.chunky.util.RegionStatusReader;
 import org.popcraft.chunky.util.TranslationKey;
 
 import java.util.Deque;
+import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Semaphore;
@@ -38,6 +41,7 @@ public class GenerationTask implements Runnable {
     private final AtomicLong startTime = new AtomicLong();
     private final AtomicLong updateTime = new AtomicLong();
     private final AtomicLong finishedChunks = new AtomicLong();
+    private final NavigableMap<Long, Long> completedRanges = new TreeMap<>();
     private final Deque<Pair<Long, AtomicLong>> updateSamples = new ConcurrentLinkedDeque<>();
     private final Progress progress;
     private final RegionCache.WorldState worldState;
@@ -70,27 +74,31 @@ public class GenerationTask implements Runnable {
         this.rateLimiter = new RateLimiter((long) SAMPLE_INTERVAL, selection.rateLimit());
     }
 
-    private synchronized void update(final int chunkX, final int chunkZ, final boolean loaded) {
-        if (admission.isStopped()) {
-            return;
-        }
-        progress.chunkCount = finishedChunks.addAndGet(1);
-        progress.percentComplete = 100f * progress.chunkCount / chunkIterator.total();
+    private synchronized void update(final long chunkIndex, final int chunkX, final int chunkZ, final boolean loaded) {
+        final long previousCount = finishedChunks.get();
+        final long chunkCount = completeChunk(chunkIndex);
         final long currentTime = System.currentTimeMillis();
         final Pair<Long, AtomicLong> bin = updateSamples.peekLast();
         if (loaded) {
             worldState.setGenerated(chunkX, chunkZ);
-            if (bin != null && currentTime - bin.left() < SAMPLE_SUB_INTERVAL) {
-                bin.right().addAndGet(1);
-            } else if (updateSamples.add(Pair.of(currentTime, new AtomicLong(1)))) {
-                while (!updateSamples.isEmpty() && currentTime - updateSamples.peek().left() > SAMPLE_INTERVAL) {
-                    updateSamples.poll();
+            if (!admission.isStopped()) {
+                if (bin != null && currentTime - bin.left() < SAMPLE_SUB_INTERVAL) {
+                    bin.right().addAndGet(1);
+                } else if (updateSamples.add(Pair.of(currentTime, new AtomicLong(1)))) {
+                    while (!updateSamples.isEmpty() && currentTime - updateSamples.peek().left() > SAMPLE_INTERVAL) {
+                        updateSamples.poll();
+                    }
                 }
             }
         }
+        if (admission.isStopped() || chunkCount == previousCount) {
+            return;
+        }
+        progress.chunkCount = chunkCount;
+        progress.percentComplete = 100f * chunkCount / chunkIterator.total();
         final Pair<Long, AtomicLong> oldest = updateSamples.peek();
         final long oldestTime = oldest == null ? currentTime : oldest.left();
-        final long chunksLeft = chunkIterator.total() - finishedChunks.get();
+        final long chunksLeft = chunkIterator.total() - chunkCount;
         final double timeDiff = (currentTime - oldestTime) / 1e3;
         if (chunksLeft > 0 && timeDiff < 1e-1) {
             return;
@@ -136,6 +144,36 @@ public class GenerationTask implements Runnable {
         }
     }
 
+    private long completeChunk(final long chunkIndex) {
+        final long count = finishedChunks.get();
+        if (chunkIndex < count) {
+            return count;
+        }
+        final Map.Entry<Long, Long> lower = completedRanges.floorEntry(chunkIndex);
+        if (lower != null && lower.getValue() >= chunkIndex) {
+            return count;
+        }
+        long start = chunkIndex;
+        long end = chunkIndex;
+        if (lower != null && lower.getValue() + 1 == chunkIndex) {
+            start = lower.getKey();
+            completedRanges.remove(lower.getKey());
+        }
+        final Map.Entry<Long, Long> higher = completedRanges.ceilingEntry(chunkIndex);
+        if (higher != null && higher.getKey() == chunkIndex + 1) {
+            end = higher.getValue();
+            completedRanges.remove(higher.getKey());
+        }
+        completedRanges.put(start, end);
+        Map.Entry<Long, Long> next = completedRanges.firstEntry();
+        while (next != null && next.getKey() == finishedChunks.get()) {
+            finishedChunks.set(next.getValue() + 1);
+            completedRanges.pollFirstEntry();
+            next = completedRanges.firstEntry();
+        }
+        return finishedChunks.get();
+    }
+
     private void autoSave() {
         if (AUTO_SAVE_INTERVAL <= 0) {
             return;
@@ -173,16 +211,18 @@ public class GenerationTask implements Runnable {
                 lastAutomaticSave = startTime.get();
                 autoSaveCount = finishedChunks.get();
                 autoSaveTime = getTotalTime();
+                long chunkIndex = finishedChunks.get();
                 while (!admission.isStopped() && chunkIterator.hasNext()) {
                     final ChunkCoordinate chunk = chunkIterator.next();
+                    final long currentChunkIndex = chunkIndex++;
                     final int chunkCenterX = (chunk.x() << 4) + 8;
                     final int chunkCenterZ = (chunk.z() << 4) + 8;
                     if (!shape.isBounding(chunkCenterX, chunkCenterZ)) {
-                        update(chunk.x(), chunk.z(), false);
+                        update(currentChunkIndex, chunk.x(), chunk.z(), false);
                         continue;
                     }
                     if (!forceLoadExistingChunks && worldState.isGenerated(chunk.x(), chunk.z())) {
-                        update(chunk.x(), chunk.z(), false);
+                        update(currentChunkIndex, chunk.x(), chunk.z(), false);
                         continue;
                     }
                     try {
@@ -245,7 +285,7 @@ public class GenerationTask implements Runnable {
                                             asyncFailure.compareAndSet(null, throwable);
                                             stop(false);
                                         } else if (Boolean.TRUE.equals(admitted)) {
-                                            update(chunk.x(), chunk.z(), true);
+                                            update(currentChunkIndex, chunk.x(), chunk.z(), true);
                                         }
                                     } catch (Throwable failure) {
                                         asyncFailure.compareAndSet(null, failure);
