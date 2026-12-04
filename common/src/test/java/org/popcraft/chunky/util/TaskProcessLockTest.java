@@ -4,6 +4,13 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -21,5 +28,47 @@ public class TaskProcessLockTest {
         current.release();
         assertTrue(reloaded.tryAcquire());
         reloaded.release();
+    }
+
+    @Test
+    public void lockExcludesASecondServerProcess() throws Exception {
+        final Path directory = temporaryFolder.getRoot().toPath();
+        final String testClasses = Path.of(TaskProcessLockHolder.class.getProtectionDomain()
+                .getCodeSource().getLocation().toURI()).toString();
+        final String mainClasses = Path.of(TaskProcessLock.class.getProtectionDomain()
+                .getCodeSource().getLocation().toURI()).toString();
+        final String classpath = testClasses + File.pathSeparator + mainClasses;
+        final String java = ProcessHandle.current().info().command().orElseThrow();
+        final Process child = new ProcessBuilder(java, "-cp", classpath,
+                TaskProcessLockHolder.class.getName(), directory.toString())
+                .redirectErrorStream(true)
+                .start();
+        final TaskProcessLock current = new TaskProcessLock(directory);
+
+        try {
+            final BufferedReader output = new BufferedReader(new InputStreamReader(child.getInputStream()));
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!output.ready() && child.isAlive() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertTrue("child process did not acquire the lock", output.ready());
+            assertEquals("locked", output.readLine());
+            assertFalse(current.tryAcquire());
+
+            child.getOutputStream().write('\n');
+            child.getOutputStream().flush();
+            assertTrue(child.waitFor(5, TimeUnit.SECONDS));
+            assertEquals(0, child.exitValue());
+            assertTrue(current.tryAcquire());
+        } finally {
+            if (child.isAlive()) {
+                child.destroy();
+                if (!child.waitFor(5, TimeUnit.SECONDS)) {
+                    child.destroyForcibly();
+                    child.waitFor(5, TimeUnit.SECONDS);
+                }
+            }
+            current.release();
+        }
     }
 }
