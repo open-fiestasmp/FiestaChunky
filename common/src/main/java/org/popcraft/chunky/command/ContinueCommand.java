@@ -1,16 +1,15 @@
 package org.popcraft.chunky.command;
 
 import org.popcraft.chunky.Chunky;
-import org.popcraft.chunky.GenerationTask;
 import org.popcraft.chunky.platform.Sender;
 import org.popcraft.chunky.platform.World;
 import org.popcraft.chunky.util.Formatting;
 import org.popcraft.chunky.util.Input;
 import org.popcraft.chunky.util.TranslationKey;
+import org.popcraft.chunky.util.TaskStart;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 public class ContinueCommand implements ChunkyCommand {
@@ -22,7 +21,7 @@ public class ContinueCommand implements ChunkyCommand {
 
     @Override
     public void execute(final Sender sender, final CommandArguments arguments) {
-        final List<GenerationTask> loadTasks;
+        final List<World> worlds;
         if (arguments.size() > 0) {
             final String worldName = arguments.joined();
             final Optional<World> world = Input.tryWorld(chunky, worldName);
@@ -30,28 +29,40 @@ public class ContinueCommand implements ChunkyCommand {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_WORLD_NOT_FOUND, worldName, Formatting.worlds(chunky.getServer().getWorlds()));
                 return;
             }
-            loadTasks = chunky.getTaskLoader().loadTask(world.get()).map(List::of).orElse(List.of());
+            worlds = List.of(world.get());
         } else {
-            loadTasks = chunky.getTaskLoader().loadTasks();
+            worlds = chunky.getServer().getWorlds();
         }
-        if (loadTasks.stream().allMatch(GenerationTask::isCancelled)) {
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_CONTINUE_NO_TASKS);
-            return;
-        }
-        final Map<String, GenerationTask> generationTasks = chunky.getGenerationTasks();
-        loadTasks.stream().filter(task -> !task.isCancelled()).forEach(generationTask -> {
-            final World world = generationTask.getSelection().world();
-            if (!generationTasks.containsKey(world.getName())) {
-                if (sender.isPlayer()) {
-                    generationTask.setOwner(sender.getName());
+        boolean foundTask = false;
+        final String owner = sender.isPlayer() ? sender.getName() : null;
+        for (final World world : worlds) {
+            switch (chunky.continueGenerationTask(world, owner)) {
+                case STARTED -> {
+                    foundTask = true;
+                    sender.sendMessagePrefixed(TranslationKey.FORMAT_CONTINUE, world.getName());
                 }
-                generationTasks.put(world.getName(), generationTask);
-                chunky.getScheduler().runTask(generationTask);
-                sender.sendMessagePrefixed(TranslationKey.FORMAT_CONTINUE, world.getName());
-            } else {
-                sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, world.getName());
+                case ALREADY_RUNNING -> {
+                    foundTask = true;
+                    sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, world.getName());
+                }
+                case BUSY -> {
+                    foundTask = true;
+                    sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, world.getName());
+                }
+                case LOAD_FAILED -> {
+                    foundTask = true;
+                    sender.sendMessagePrefixed(TranslationKey.FORMAT_CONTINUE_FAILED, world.getName());
+                }
+                case REJECTED, SHUTTING_DOWN -> {
+                    foundTask = true;
+                    sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, world.getName());
+                }
+                case NO_TASK, CANCELLED_TASK -> { }
             }
-        });
+        }
+        if (!foundTask) {
+            sender.sendMessagePrefixed(TranslationKey.FORMAT_CONTINUE_NO_TASKS);
+        }
     }
 
     @Override

@@ -9,6 +9,7 @@ import org.popcraft.chunky.api.event.task.GenerationStartEvent;
 import org.popcraft.chunky.platform.World;
 import org.popcraft.chunky.util.Input;
 import org.popcraft.chunky.util.Parameter;
+import org.popcraft.chunky.util.TaskStart;
 
 import java.util.function.Consumer;
 
@@ -40,17 +41,12 @@ public class ChunkyAPIImpl implements ChunkyAPI {
         if (implWorld == null) {
             return false;
         }
-        if (chunky.getGenerationTasks().containsKey(implWorld.getName())) {
-            return false;
-        }
         final Selection selection = Selection.builder(chunky, implWorld)
                 .shape(shape).center(centerX, centerZ)
                 .radiusX(radiusX).radiusZ(radiusZ)
                 .pattern(Parameter.of(pattern)).build();
         final GenerationTask task = new GenerationTask(chunky, selection);
-        chunky.getGenerationTasks().put(implWorld.getName(), task);
-        chunky.getScheduler().runTask(task);
-        return true;
+        return chunky.startGenerationTask(task) == TaskStart.Result.STARTED;
     }
 
     @Override
@@ -59,12 +55,7 @@ public class ChunkyAPIImpl implements ChunkyAPI {
         if (implWorld == null) {
             return false;
         }
-        final GenerationTask task = chunky.getGenerationTasks().get(implWorld.getName());
-        if (task == null) {
-            return false;
-        }
-        task.stop(false);
-        return true;
+        return chunky.stopGenerationTask(implWorld.getName(), false);
     }
 
     @Override
@@ -73,16 +64,7 @@ public class ChunkyAPIImpl implements ChunkyAPI {
         if (implWorld == null) {
             return false;
         }
-        final GenerationTask task = chunky.getTaskLoader().loadTask(implWorld).orElse(null);
-        if (task == null || task.isCancelled()) {
-            return false;
-        }
-        if (chunky.getGenerationTasks().containsKey(implWorld.getName())) {
-            return false;
-        }
-        chunky.getGenerationTasks().put(implWorld.getName(), task);
-        chunky.getScheduler().runTask(task);
-        return true;
+        return chunky.continueGenerationTask(implWorld) == TaskStart.Result.STARTED;
     }
 
     @Override
@@ -91,12 +73,7 @@ public class ChunkyAPIImpl implements ChunkyAPI {
         if (implWorld == null) {
             return false;
         }
-        if (!chunky.getGenerationTasks().containsKey(implWorld.getName())) {
-            return false;
-        }
-        chunky.getTaskLoader().cancelTask(implWorld);
-        chunky.getGenerationTasks().remove(implWorld.getName()).stop(true);
-        return true;
+        return chunky.stopGenerationTask(implWorld.getName(), true);
     }
 
     @Override

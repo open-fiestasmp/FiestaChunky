@@ -8,6 +8,7 @@ import org.popcraft.chunky.platform.World;
 import org.popcraft.chunky.shape.ShapeType;
 import org.popcraft.chunky.util.Formatting;
 import org.popcraft.chunky.util.Input;
+import org.popcraft.chunky.util.TaskStart;
 import org.popcraft.chunky.util.TranslationKey;
 
 import java.util.ArrayList;
@@ -74,10 +75,6 @@ public class StartCommand implements ChunkyCommand {
             }
         }
         final Selection current = chunky.getSelection().build();
-        if (chunky.getGenerationTasks().containsKey(current.world().getName())) {
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, current.world().getName());
-            return;
-        }
         if (current.radiusX() > chunky.getLimit()) {
             sender.sendMessagePrefixed(TranslationKey.FORMAT_START_LIMIT, Formatting.number(chunky.getLimit()));
             return;
@@ -87,9 +84,13 @@ public class StartCommand implements ChunkyCommand {
             if (sender.isPlayer()) {
                 generationTask.setOwner(sender.getName());
             }
-            chunky.getGenerationTasks().put(current.world().getName(), generationTask);
-            chunky.getScheduler().runTask(generationTask);
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_START, current.world().getName(), translate("shape_" + current.shape()), Formatting.number(current.centerX()), Formatting.number(current.centerZ()), Formatting.radius(current));
+            switch (chunky.startGenerationTask(generationTask)) {
+                case STARTED -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START, current.world().getName(), translate("shape_" + current.shape()), Formatting.number(current.centerX()), Formatting.number(current.centerZ()), Formatting.radius(current));
+                case ALREADY_RUNNING -> sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, current.world().getName());
+                case BUSY -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, current.world().getName());
+                case REJECTED, SHUTTING_DOWN -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, current.world().getName());
+                case NO_TASK, CANCELLED_TASK, LOAD_FAILED -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, current.world().getName());
+            }
         };
         if (chunky.getTaskLoader().loadTask(current.world()).filter(task -> !task.isCancelled()).isPresent()) {
             chunky.setPendingAction(sender, startAction);

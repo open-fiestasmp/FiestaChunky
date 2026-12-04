@@ -18,13 +18,16 @@ import org.popcraft.chunky.util.RateLimiter;
 import org.popcraft.chunky.util.RegionCache;
 import org.popcraft.chunky.util.RegionStatusReader;
 import org.popcraft.chunky.util.TranslationKey;
+import org.popcraft.chunky.util.TaskStart;
 
 import java.util.Deque;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class GenerationTask implements Runnable {
     private static final double SAMPLE_INTERVAL = 1000d * Math.max(Input.tryInteger(System.getProperty("chunky.sampleInterval")).orElse(30), 30);
@@ -40,8 +43,9 @@ public class GenerationTask implements Runnable {
     private final Progress progress;
     private final RegionCache.WorldState worldState;
     private final RateLimiter rateLimiter;
+    private final TaskAdmission admission = new TaskAdmission();
     private ChunkIterator chunkIterator;
-    private boolean stopped, cancelled, continued;
+    private boolean continued;
     private long prevTime;
     private long lastAutomaticSave, autoSaveCount, autoSaveTime;
     private String owner;
@@ -50,7 +54,7 @@ public class GenerationTask implements Runnable {
         this(chunky, selection);
         this.chunkIterator = ChunkIteratorFactory.getChunkIterator(selection, count);
         this.finishedChunks.set(count);
-        this.cancelled = cancelled;
+        this.admission.restoreCancelled(cancelled);
         this.continued = true;
         this.prevTime = time;
     }
@@ -66,7 +70,7 @@ public class GenerationTask implements Runnable {
     }
 
     private synchronized void update(final int chunkX, final int chunkZ, final boolean loaded) {
-        if (stopped) {
+        if (admission.isStopped()) {
             return;
         }
         progress.chunkCount = finishedChunks.addAndGet(1);
@@ -149,83 +153,171 @@ public class GenerationTask implements Runnable {
     public void run() {
         final String poolThreadName = Thread.currentThread().getName();
         Thread.currentThread().setName(String.format("Chunky-%s Thread", selection.world().getName()));
-        chunky.getEventBus().call(new GenerationStartEvent(selection.world().getName(), selection.shape(), selection.centerX(), selection.centerZ(), selection.radiusX(), selection.radiusZ(), chunkIterator.name(), owner, continued));
-        if (!chunkIterator.process()) {
-            stop(true);
-        }
         final int maxWorkingCount = MaxWorkingCount.get();
         final Semaphore working = new Semaphore(maxWorkingCount);
-        final boolean forceLoadExistingChunks = chunky.getConfig().isForceLoadExistingChunks();
-        final RegionStatusReader regionStatusReader = !forceLoadExistingChunks ?
-                selection.world().getRegionDirectory().map(regionDirectory -> new RegionStatusReader(selection.world().getName(), regionDirectory, worldState)).orElse(null) :
-                null;
-        startTime.set(System.currentTimeMillis());
-        lastAutomaticSave = startTime.get();
-        autoSaveCount = finishedChunks.get();
-        autoSaveTime = getTotalTime();
-        while (!stopped && chunkIterator.hasNext()) {
-            final ChunkCoordinate chunk = chunkIterator.next();
-            final int chunkCenterX = (chunk.x() << 4) + 8;
-            final int chunkCenterZ = (chunk.z() << 4) + 8;
-            if (!shape.isBounding(chunkCenterX, chunkCenterZ)) {
-                update(chunk.x(), chunk.z(), false);
-                continue;
-            }
-            if (!forceLoadExistingChunks && worldState.isGenerated(chunk.x(), chunk.z())) {
-                update(chunk.x(), chunk.z(), false);
-                continue;
-            }
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final AtomicBoolean uncertainWork = new AtomicBoolean();
+        RegionStatusReader regionStatusReader = null;
+        try {
             try {
-                working.acquire();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                stop(cancelled);
-                break;
-            }
-            final long rateWindow = rateLimiter.acquire(working, maxWorkingCount);
-            final CompletableFuture<Boolean> isChunkGenerated;
-            if (forceLoadExistingChunks) {
-                isChunkGenerated = CompletableFuture.completedFuture(false);
-            } else if (regionStatusReader != null) {
-                isChunkGenerated = regionStatusReader.getState(chunk.x(), chunk.z())
-                        .thenCompose(state -> switch (state) {
-                            case GENERATED -> CompletableFuture.completedFuture(true);
-                            case INCOMPLETE -> CompletableFuture.completedFuture(false);
-                            case UNKNOWN -> selection.world().isChunkGenerated(chunk.x(), chunk.z());
-                        });
-            } else {
-                isChunkGenerated = selection.world().isChunkGenerated(chunk.x(), chunk.z());
-            }
-            isChunkGenerated
-                    .thenCompose(generated -> {
-                        if (Boolean.TRUE.equals(generated)) {
-                            return CompletableFuture.completedFuture(null);
-                        } else {
-                            return selection.world().getChunkAtAsync(chunk.x(), chunk.z());
-                        }
-                    }).whenComplete((ignored, throwable) -> {
+                chunky.getEventBus().call(new GenerationStartEvent(selection.world().getName(), selection.shape(), selection.centerX(), selection.centerZ(), selection.radiusX(), selection.radiusZ(), chunkIterator.name(), owner, continued));
+                if (!chunkIterator.process()) {
+                    stop(true);
+                }
+                final boolean forceLoadExistingChunks = chunky.getConfig().isForceLoadExistingChunks();
+                regionStatusReader = !forceLoadExistingChunks ?
+                        selection.world().getRegionDirectory().map(regionDirectory -> new RegionStatusReader(selection.world().getName(), regionDirectory, worldState)).orElse(null) :
+                        null;
+                startTime.set(System.currentTimeMillis());
+                lastAutomaticSave = startTime.get();
+                autoSaveCount = finishedChunks.get();
+                autoSaveTime = getTotalTime();
+                while (!admission.isStopped() && chunkIterator.hasNext()) {
+                    final ChunkCoordinate chunk = chunkIterator.next();
+                    final int chunkCenterX = (chunk.x() << 4) + 8;
+                    final int chunkCenterZ = (chunk.z() << 4) + 8;
+                    if (!shape.isBounding(chunkCenterX, chunkCenterZ)) {
+                        update(chunk.x(), chunk.z(), false);
+                        continue;
+                    }
+                    if (!forceLoadExistingChunks && worldState.isGenerated(chunk.x(), chunk.z())) {
+                        update(chunk.x(), chunk.z(), false);
+                        continue;
+                    }
+                    try {
+                        working.acquire();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        stop(admission.isCancelled());
+                        break;
+                    }
+                    if (admission.isStopped()) {
+                        working.release();
+                        break;
+                    }
+                    final long rateWindow = rateLimiter.acquire(working, maxWorkingCount);
+                    if (Thread.currentThread().isInterrupted() || admission.isStopped()) {
                         rateLimiter.release(rateWindow);
                         working.release();
-                        update(chunk.x(), chunk.z(), throwable == null);
-                    });
-            autoSave();
+                        stop(admission.isCancelled());
+                        break;
+                    }
+                    final AtomicBoolean released = new AtomicBoolean();
+                    final Runnable release = () -> {
+                        if (released.compareAndSet(false, true)) {
+                            rateLimiter.release(rateWindow);
+                            working.release();
+                        }
+                    };
+                    final AtomicBoolean generationRequested = new AtomicBoolean();
+                    try {
+                        final CompletableFuture<Boolean> isChunkGenerated;
+                        if (forceLoadExistingChunks) {
+                            isChunkGenerated = CompletableFuture.completedFuture(false);
+                        } else if (regionStatusReader != null) {
+                            isChunkGenerated = regionStatusReader.getState(chunk.x(), chunk.z())
+                                    .thenCompose(state -> switch (state) {
+                                        case GENERATED -> CompletableFuture.completedFuture(true);
+                                        case INCOMPLETE -> CompletableFuture.completedFuture(false);
+                                        case UNKNOWN -> selection.world().isChunkGenerated(chunk.x(), chunk.z());
+                                    });
+                        } else {
+                            isChunkGenerated = selection.world().isChunkGenerated(chunk.x(), chunk.z());
+                        }
+                        isChunkGenerated.thenCompose(generated -> admission.start(Boolean.TRUE.equals(generated), () -> {
+                            generationRequested.set(true);
+                            return selection.world().getChunkAtAsync(chunk.x(), chunk.z());
+                        })).whenComplete((ignored, throwable) -> {
+                            try {
+                                if (throwable != null) {
+                                    if (generationRequested.get()) {
+                                        uncertainWork.set(true);
+                                    }
+                                    failure.compareAndSet(null, throwable);
+                                    stop(false);
+                                } else {
+                                    update(chunk.x(), chunk.z(), true);
+                                }
+                            } catch (Throwable callbackFailure) {
+                                failure.compareAndSet(null, callbackFailure);
+                                stop(false);
+                            } finally {
+                                release.run();
+                            }
+                        });
+                    } catch (RuntimeException | Error submissionFailure) {
+                        if (generationRequested.get()) {
+                            uncertainWork.set(true);
+                        }
+                        failure.compareAndSet(null, submissionFailure);
+                        stop(false);
+                        release.run();
+                        break;
+                    }
+                    autoSave();
+                }
+            } catch (RuntimeException | Error taskFailure) {
+                failure.compareAndSet(null, taskFailure);
+                stop(false);
+            }
+        } finally {
+            working.acquireUninterruptibly(maxWorkingCount);
+            Thread.currentThread().setName(poolThreadName);
         }
         if (regionStatusReader != null) {
-            regionStatusReader.close();
+            try {
+                regionStatusReader.close();
+            } catch (RuntimeException | Error closeFailure) {
+                failure.compareAndSet(null, closeFailure);
+                stop(false);
+            }
         }
-        final GenerationCompleteEvent.Reason reason;
-        if (stopped) {
-            chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_STOPPED, selection.world().getName());
-            reason = cancelled ? GenerationCompleteEvent.Reason.CANCELLED : GenerationCompleteEvent.Reason.PAUSED;
+        final boolean stopped = admission.isStopped();
+        if (!stopped) {
+            stop(true);
+        }
+        final Throwable taskFailure = failure.get();
+        final String world = selection.world().getName();
+        if (uncertainWork.get()) {
+            try {
+                if (TaskStart.save(chunky.getGenerationTasks(), world, this, () -> chunky.getTaskLoader().saveTask(this))) {
+                    chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_GENERATION_UNCERTAIN, world);
+                }
+            } catch (RuntimeException | Error saveFailure) {
+                chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_SAVE_FAILED, world);
+            } finally {
+                chunky.releaseTaskProcessLockIfIdle();
+            }
+            return;
+        }
+        final boolean finished;
+        try {
+            finished = chunky.beginGenerationTaskFinish(world, this, () -> chunky.getTaskLoader().saveTask(this));
+        } catch (RuntimeException | Error saveFailure) {
+            chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_SAVE_FAILED, world);
+            return;
+        }
+        if (finished) {
+            try {
+                if (taskFailure != null) {
+                    chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_GENERATION_FAILED, world, taskFailure.getClass().getSimpleName());
+                } else if (stopped) {
+                    chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_STOPPED, world);
+                }
+                chunky.getEventBus().call(new GenerationTaskFinishEvent(this));
+                if (taskFailure == null) {
+                    final GenerationCompleteEvent.Reason reason = stopped ?
+                            (admission.isCancelled() ? GenerationCompleteEvent.Reason.CANCELLED : GenerationCompleteEvent.Reason.PAUSED) :
+                            GenerationCompleteEvent.Reason.COMPLETED;
+                    chunky.getEventBus().call(createCompleteEvent(reason));
+                }
+            } finally {
+                chunky.finishGenerationTaskEventsComplete(world);
+                chunky.releaseTaskProcessLockIfIdle();
+            }
         } else {
-            cancelled = true;
-            reason = GenerationCompleteEvent.Reason.COMPLETED;
+            chunky.releaseTaskProcessLockIfIdle();
         }
-        chunky.getTaskLoader().saveTask(this);
-        chunky.getGenerationTasks().remove(selection.world().getName());
-        Thread.currentThread().setName(poolThreadName);
-        chunky.getEventBus().call(new GenerationTaskFinishEvent(this));
-        chunky.getEventBus().call(createCompleteEvent(reason));
     }
 
     public GenerationCompleteEvent createCompleteEvent(final GenerationCompleteEvent.Reason reason) {
@@ -234,8 +326,7 @@ public class GenerationTask implements Runnable {
     }
 
     public void stop(final boolean cancelled) {
-        this.stopped = true;
-        this.cancelled = cancelled;
+        admission.stop(cancelled);
     }
 
     public Optional<String> getOwner() {
@@ -271,7 +362,7 @@ public class GenerationTask implements Runnable {
     }
 
     public boolean isCancelled() {
-        return cancelled;
+        return admission.isCancelled();
     }
 
     public long getTotalTime() {

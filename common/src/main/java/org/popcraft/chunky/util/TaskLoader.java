@@ -10,9 +10,13 @@ import org.popcraft.chunky.shape.ShapeType;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,12 +35,14 @@ public class TaskLoader {
         reload();
     }
 
-    public void reload() {
+    public synchronized boolean reload() {
         try {
             Files.createDirectories(savePath);
         } catch (IOException e) {
             e.printStackTrace();
+            return false;
         }
+        final Map<String, Properties> loadedTasks = new HashMap<>();
         try (final Stream<Path> taskWalker = Files.walk(savePath)) {
             taskWalker.forEach(task -> {
                 if (task.getFileName().toString().endsWith(".properties")) {
@@ -45,19 +51,29 @@ public class TaskLoader {
                         properties.load(input);
                         final String world = properties.getProperty("world");
                         if (world != null) {
-                            tasks.put(world, properties);
+                            loadedTasks.put(world, properties);
                         }
                     } catch (IOException e) {
-                        e.printStackTrace();
+                        throw new UncheckedIOException(e);
                     }
                 }
             });
+            tasks.clear();
+            tasks.putAll(loadedTasks);
         } catch (IOException e) {
             e.printStackTrace();
+            return false;
+        } catch (UncheckedIOException e) {
+            e.printStackTrace();
+            return false;
+        } catch (IllegalArgumentException e) {
+            e.printStackTrace();
+            return false;
         }
+        return true;
     }
 
-    public Optional<GenerationTask> loadTask(final World world) {
+    public synchronized Optional<GenerationTask> loadTask(final World world) {
         final Properties task = getTask(world);
         if (task == null) {
             return Optional.empty();
@@ -100,7 +116,7 @@ public class TaskLoader {
         return null;
     }
 
-    public List<GenerationTask> loadTasks() {
+    public synchronized List<GenerationTask> loadTasks() {
         final List<GenerationTask> generationTasks = new ArrayList<>();
         for (final World world : chunky.getServer().getWorlds()) {
             loadTask(world).ifPresent(generationTasks::add);
@@ -115,7 +131,8 @@ public class TaskLoader {
     public synchronized void saveTask(final GenerationTask task, final long count, final long time) {
         final Selection selection = task.getSelection();
         final String world = selection.world().getName();
-        final Properties properties = tasks.getOrDefault(world, new Properties());
+        final Properties properties = new Properties();
+        properties.putAll(tasks.getOrDefault(world, new Properties()));
         properties.setProperty(TaskProperty.WORLD.key(), world);
         task.getOwner().ifPresent(owner -> properties.setProperty(TaskProperty.OWNER.key(), owner));
         properties.setProperty(TaskProperty.CANCELLED.key(), String.valueOf(task.isCancelled()));
@@ -125,27 +142,36 @@ public class TaskLoader {
         final String shape = task.getShape().name();
         if (ShapeType.RECTANGLE.equals(shape) || ShapeType.ELLIPSE.equals(shape)) {
             properties.setProperty(TaskProperty.RADIUS_Z.key(), String.valueOf(selection.radiusZ()));
+        } else {
+            properties.remove(TaskProperty.RADIUS_Z.key());
         }
         final Parameter pattern = Parameter.of(task.getChunkIterator().name());
         properties.setProperty(TaskProperty.PATTERN.key(), pattern.getType());
         if (PatternType.CSV.equals(pattern.getType())) {
             pattern.getValue().ifPresent(file -> properties.setProperty(TaskProperty.CSV.key(), file));
+        } else {
+            properties.remove(TaskProperty.CSV.key());
         }
         properties.setProperty(TaskProperty.SHAPE.key(), shape);
         properties.setProperty(TaskProperty.RATE_LIMIT.key(), String.valueOf(task.getRateLimiter().getLimit()));
         properties.setProperty(TaskProperty.CHUNKS.key(), String.valueOf(count));
         properties.setProperty(TaskProperty.TIME.key(), String.valueOf(time));
-        tasks.put(world, properties);
         writeTask(world, properties);
+        tasks.put(world, properties);
     }
 
-    public void saveTasks() {
+    public synchronized void saveTasks() {
         for (final GenerationTask task : chunky.getGenerationTasks().values()) {
             saveTask(task);
         }
     }
 
-    public void cancelTask(final World world) {
+    public synchronized void cancelTask(final World world) {
+        final GenerationTask active = chunky.getGenerationTasks().get(world.getName());
+        if (active != null) {
+            active.stop(true);
+            return;
+        }
         loadTask(world).ifPresent(generationTask -> {
             final boolean paused = !generationTask.isCancelled() && !chunky.getGenerationTasks().containsKey(world.getName());
             generationTask.stop(true);
@@ -156,7 +182,7 @@ public class TaskLoader {
         });
     }
 
-    public void cancelTasks() {
+    public synchronized void cancelTasks() {
         loadTasks().forEach(generationTask -> cancelTask(generationTask.getSelection().world()));
     }
 
@@ -170,11 +196,25 @@ public class TaskLoader {
         }
         final String taskFileName = world.replace(':', '/') + ".properties";
         final Path taskPath = savePath.resolve(taskFileName);
+        Path temporary = null;
         try {
             Files.createDirectories(taskPath.getParent());
-            Files.write(taskPath, propertiesBuilder.toString().getBytes());
+            temporary = Files.createTempFile(taskPath.getParent(), ".chunky-task-", ".tmp");
+            Files.writeString(temporary, propertiesBuilder.toString(), StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, taskPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(temporary, taskPath, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
-            e.printStackTrace();
+            throw new UncheckedIOException("Could not save Chunky task for " + world, e);
+        } finally {
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException ignored) {
+                }
+            }
         }
     }
 
