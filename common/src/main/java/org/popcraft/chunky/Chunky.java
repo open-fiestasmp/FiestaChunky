@@ -30,25 +30,33 @@ import org.popcraft.chunky.event.EventBus;
 import org.popcraft.chunky.platform.Config;
 import org.popcraft.chunky.platform.Sender;
 import org.popcraft.chunky.platform.Server;
+import org.popcraft.chunky.platform.World;
 import org.popcraft.chunky.util.Input;
 import org.popcraft.chunky.util.PendingAction;
 import org.popcraft.chunky.util.PlayerPauseTask;
 import org.popcraft.chunky.util.RegionCache;
 import org.popcraft.chunky.util.TaskLoader;
+import org.popcraft.chunky.util.TaskLifecycle;
+import org.popcraft.chunky.util.TaskProcessLock;
 import org.popcraft.chunky.util.TaskLogger;
 import org.popcraft.chunky.util.TaskScheduler;
+import org.popcraft.chunky.util.TaskStart;
 import org.popcraft.chunky.util.Translator;
 import org.popcraft.chunky.util.Version;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 public class Chunky {
     private final Server server;
@@ -57,8 +65,11 @@ public class Chunky {
     private final EventBus eventBus;
     private final Selection.Builder selection;
     private final TaskScheduler scheduler = new TaskScheduler();
-    private final Map<String, GenerationTask> generationTasks = new ConcurrentHashMap<>();
-    private final Map<String, TrimCommand.Task> trimTasks = new ConcurrentHashMap<>();
+    private final TaskProcessLock taskProcessLock;
+    private final ConcurrentMap<String, GenerationTask> generationTasks = new ConcurrentHashMap<>();
+    private final Object taskLifecycleLock = new Object();
+    private final TaskLifecycle taskLifecycle = new TaskLifecycle(taskLifecycleLock);
+    private final ConcurrentMap<String, TrimCommand.Task> trimTasks = new ConcurrentHashMap<>();
     private final Map<String, PendingAction> pendingActions = new HashMap<>();
     private final RegionCache regionCache = new RegionCache();
     private final double limit;
@@ -66,11 +77,17 @@ public class Chunky {
     private final Map<String, ChunkyCommand> commands;
     private final ChunkyAPI api;
     private final PlayerPauseTask playerPauseTask;
+    private boolean acceptingTasks = true;
 
     public Chunky(final Server server, final Config config) {
         this.server = server;
         this.config = config;
         this.taskLoader = new TaskLoader(this);
+        try {
+            this.taskProcessLock = new TaskProcessLock(taskLoader.getSavePath());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not initialize Chunky task lock", e);
+        }
         this.eventBus = new EventBus();
         new TaskLogger(this).register(eventBus);
         this.selection = Selection.builder(this, server.getWorlds().get(0));
@@ -85,10 +102,236 @@ public class Chunky {
 
     public void disable() {
         playerPauseTask.stop();
-        taskLoader.saveTasks();
-        getGenerationTasks().values().forEach(generationTask -> generationTask.stop(false));
-        getScheduler().cancelTasks();
-        ChunkyProvider.unregister();
+        synchronized (taskLifecycleLock) {
+            acceptingTasks = false;
+            generationTasks.values().forEach(generationTask -> generationTask.stop(false));
+            trimTasks.values().forEach(trimTask -> trimTask.setCancelled(true));
+        }
+        try {
+            taskLoader.saveTasks();
+        } finally {
+            releaseTaskProcessLockIfIdle();
+            ChunkyProvider.unregister();
+        }
+    }
+
+    public TaskStart.Result startGenerationTask(final GenerationTask task) {
+        return startGenerationTask(task, false);
+    }
+
+    public TaskStart.Result startGenerationTask(final GenerationTask task, final boolean replaceSavedTask) {
+        synchronized (taskLifecycleLock) {
+            if (!acceptingTasks) {
+                return TaskStart.Result.SHUTTING_DOWN;
+            }
+            final String world = task.getSelection().world().getName();
+            if (!taskProcessLock.tryAcquire()) {
+                return TaskStart.Result.BUSY;
+            }
+            try {
+                if (!taskLoader.reload()) {
+                    return TaskStart.Result.LOAD_FAILED;
+                }
+                final boolean savedTaskExists = taskLoader.loadTask(task.getSelection().world())
+                        .filter(savedTask -> !savedTask.isCancelled())
+                        .isPresent();
+                return taskLifecycle.submit(generationTasks, trimTasks, world, task, savedTaskExists,
+                        replaceSavedTask, scheduler::runTask);
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
+    }
+
+    public TaskStart.Result continueGenerationTask(final World world) {
+        synchronized (taskLifecycleLock) {
+            if (!acceptingTasks) {
+                return TaskStart.Result.SHUTTING_DOWN;
+            }
+            final String worldName = world.getName();
+            if (!taskProcessLock.tryAcquire()) {
+                return TaskStart.Result.BUSY;
+            }
+            try {
+                if (!taskLoader.reload()) {
+                    return TaskStart.Result.LOAD_FAILED;
+                }
+                final GenerationTask task = taskLoader.loadTask(world).orElse(null);
+                if (task == null) {
+                    return TaskStart.Result.NO_TASK;
+                }
+                if (task.isCancelled()) {
+                    return TaskStart.Result.CANCELLED_TASK;
+                }
+                return taskLifecycle.submit(generationTasks, trimTasks, worldName, task, scheduler::runTask);
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
+    }
+
+    public boolean beginGenerationTaskFinish(final String world, final GenerationTask task, final Runnable save) {
+        return taskLifecycle.beginFinish(generationTasks, world, task, save);
+    }
+
+    public void finishGenerationTaskEventsComplete(final String world) {
+        taskLifecycle.finishEventsComplete(world);
+    }
+
+    public boolean stopGenerationTask(final String world, final boolean cancelled) {
+        synchronized (taskLifecycleLock) {
+            final GenerationTask task = generationTasks.get(world);
+            if (task == null) {
+                return false;
+            }
+            task.stop(cancelled);
+            return true;
+        }
+    }
+
+    public void cancelGenerationTask(final World world) {
+        synchronized (taskLifecycleLock) {
+            final GenerationTask task = generationTasks.get(world.getName());
+            if (task != null) {
+                task.stop(true);
+                return;
+            }
+            if (!taskProcessLock.tryAcquire()) {
+                return;
+            }
+            try {
+                if (taskLoader.reload()) {
+                    taskLoader.cancelTask(world);
+                }
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
+    }
+
+    public boolean cancelAllGenerationTasks() {
+        synchronized (taskLifecycleLock) {
+            generationTasks.values().forEach(generationTask -> generationTask.stop(true));
+            if (!taskProcessLock.tryAcquire()) {
+                return false;
+            }
+            try {
+                if (!taskLoader.reload()) {
+                    return false;
+                }
+                taskLoader.cancelTasks();
+                return true;
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
+    }
+
+    public boolean cancelTasks(final World world) {
+        synchronized (taskLifecycleLock) {
+            final GenerationTask generationTask = generationTasks.get(world.getName());
+            if (generationTask != null) {
+                generationTask.stop(true);
+            }
+            final TrimCommand.Task trimTask = trimTasks.get(world.getName());
+            if (trimTask != null) {
+                trimTask.setCancelled(true);
+            }
+            if (generationTask == null) {
+                if (!taskProcessLock.tryAcquire()) {
+                    return false;
+                }
+                try {
+                    if (!taskLoader.reload()) {
+                        return false;
+                    }
+                    taskLoader.cancelTask(world);
+                } finally {
+                    releaseTaskProcessLockIfIdle();
+                }
+            }
+            return true;
+        }
+    }
+
+    public boolean cancelAllTasks() {
+        synchronized (taskLifecycleLock) {
+            generationTasks.values().forEach(generationTask -> generationTask.stop(true));
+            trimTasks.values().forEach(trimTask -> trimTask.setCancelled(true));
+            if (!taskProcessLock.tryAcquire()) {
+                return false;
+            }
+            try {
+                if (!taskLoader.reload()) {
+                    return false;
+                }
+                taskLoader.cancelTasks();
+                return true;
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
+    }
+
+    public List<String> pauseAllGenerationTasks() {
+        synchronized (taskLifecycleLock) {
+            final List<String> worlds = new ArrayList<>();
+            for (final GenerationTask task : generationTasks.values()) {
+                task.stop(false);
+                worlds.add(task.getSelection().world().getName());
+            }
+            return worlds;
+        }
+    }
+
+    public TaskStart.Result startTrimTask(final String world, final TrimCommand.Task task, final Runnable action) {
+        synchronized (taskLifecycleLock) {
+            if (!acceptingTasks) {
+                return TaskStart.Result.SHUTTING_DOWN;
+            }
+            if (!taskProcessLock.tryAcquire()) {
+                return TaskStart.Result.BUSY;
+            }
+            try {
+                return taskLifecycle.submit(trimTasks, generationTasks, world, task, ignored -> scheduler.runTask(action));
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
+    }
+
+    public void finishTrimTask(final String world, final TrimCommand.Task task) {
+        synchronized (taskLifecycleLock) {
+            trimTasks.remove(world, task);
+            releaseTaskProcessLockIfIdle();
+        }
+    }
+
+    public void releaseTaskProcessLockIfIdle() {
+        synchronized (taskLifecycleLock) {
+            if (generationTasks.isEmpty() && trimTasks.isEmpty() && !taskLifecycle.hasFinishingTasks()) {
+                taskProcessLock.release();
+                if (!acceptingTasks) {
+                    taskProcessLock.close();
+                }
+            }
+        }
+    }
+
+    public boolean reloadTasks() {
+        synchronized (taskLifecycleLock) {
+            if (!acceptingTasks || !generationTasks.isEmpty() || !trimTasks.isEmpty() || taskLifecycle.hasFinishingTasks()) {
+                return false;
+            }
+            if (!taskProcessLock.tryAcquire()) {
+                return false;
+            }
+            try {
+                return taskLoader.reload();
+            } finally {
+                releaseTaskProcessLockIfIdle();
+            }
+        }
     }
 
     private Optional<Double> loadLimit() {
@@ -159,11 +402,11 @@ public class Chunky {
         return eventBus;
     }
 
-    public Map<String, GenerationTask> getGenerationTasks() {
+    public ConcurrentMap<String, GenerationTask> getGenerationTasks() {
         return generationTasks;
     }
 
-    public Map<String, TrimCommand.Task> getTrimTasks() {
+    public ConcurrentMap<String, TrimCommand.Task> getTrimTasks() {
         return trimTasks;
     }
 
