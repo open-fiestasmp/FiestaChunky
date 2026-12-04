@@ -9,17 +9,23 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 public final class TaskProcessLock implements AutoCloseable {
+    private final Path lockPath;
     private final FileChannel channel;
     private FileLock lock;
 
     public TaskProcessLock(final Path directory) throws IOException {
         Files.createDirectories(directory);
-        this.channel = FileChannel.open(directory.resolve("active-task.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        this.lockPath = directory.resolve("active-task.lock").toAbsolutePath().normalize();
+        this.channel = FileChannel.open(this.lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    }
+
+    public Path getLockPath() {
+        return this.lockPath;
     }
 
     public synchronized boolean tryAcquire() {
         if (lock != null && lock.isValid()) {
-            return true;
+            return false;
         }
         try {
             lock = channel.tryLock();

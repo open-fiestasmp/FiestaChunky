@@ -20,7 +20,9 @@ public class TaskProcessLockTest {
         final Path directory = Files.createTempDirectory("chunky-task-lock-");
         try (final TaskProcessLock first = new TaskProcessLock(directory);
              final TaskProcessLock second = new TaskProcessLock(directory)) {
+            assertEquals(directory.resolve("active-task.lock").toAbsolutePath().normalize(), first.getLockPath());
             assertTrue(first.tryAcquire());
+            assertFalse(first.tryAcquire());
             assertFalse(second.tryAcquire());
             first.release();
             assertTrue(second.tryAcquire());

@@ -424,6 +424,10 @@ public class Chunky {
         return taskLoader;
     }
 
+    public Path getTaskProcessLockPath() {
+        return taskProcessLock.getLockPath();
+    }
+
     public EventBus getEventBus() {
         return eventBus;
     }
