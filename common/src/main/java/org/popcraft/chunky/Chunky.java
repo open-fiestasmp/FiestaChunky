@@ -436,6 +436,10 @@ public class Chunky {
         return trimTasks;
     }
 
+    public boolean hasFinishingTasks() {
+        return taskLifecycle.hasFinishingTasks();
+    }
+
     public Map<String, ChunkyCommand> getCommands() {
         return commands;
     }

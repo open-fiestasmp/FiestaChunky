@@ -27,11 +27,13 @@ public class TaskLifecycleTest {
         assertTrue(lifecycle.beginFinish(tasks, "world", current, () -> {}));
         assertFalse(tasks.containsKey("world"));
         assertTrue(lifecycle.isFinishing("world"));
+        assertTrue(lifecycle.hasFinishingTasks());
         assertEquals(TaskStart.Result.ALREADY_RUNNING,
                 lifecycle.submit(tasks, "world", replacement, ignored -> scheduled.incrementAndGet()));
         assertEquals(0, scheduled.get());
 
         lifecycle.finishEventsComplete("world");
+        assertFalse(lifecycle.hasFinishingTasks());
         assertEquals(TaskStart.Result.STARTED,
                 lifecycle.submit(tasks, "world", replacement, ignored -> scheduled.incrementAndGet()));
         assertEquals(1, scheduled.get());
@@ -65,6 +67,25 @@ public class TaskLifecycleTest {
         retry.start();
         assertTrue(completed.await(1, TimeUnit.SECONDS));
         assertEquals(TaskStart.Result.STARTED, result.get());
+    }
+
+    @Test
+    public void finishingStateRemainsBusyUntilEveryWorldCompletesEvents() {
+        final TaskLifecycle lifecycle = new TaskLifecycle(new Object());
+        final ConcurrentMap<String, Object> tasks = new ConcurrentHashMap<>();
+        final Object first = new Object();
+        final Object second = new Object();
+        tasks.put("first", first);
+        tasks.put("second", second);
+
+        assertTrue(lifecycle.beginFinish(tasks, "first", first, () -> {}));
+        assertTrue(lifecycle.beginFinish(tasks, "second", second, () -> {}));
+        assertTrue(lifecycle.hasFinishingTasks());
+
+        lifecycle.finishEventsComplete("first");
+        assertTrue(lifecycle.hasFinishingTasks());
+        lifecycle.finishEventsComplete("second");
+        assertFalse(lifecycle.hasFinishingTasks());
     }
 
     @Test
@@ -175,6 +196,7 @@ public class TaskLifecycleTest {
             fail("expected save failure");
         } catch (IllegalStateException expected) {
             assertFalse(lifecycle.isFinishing("world"));
+            assertFalse(lifecycle.hasFinishingTasks());
             assertEquals(current, tasks.get("world"));
         }
     }

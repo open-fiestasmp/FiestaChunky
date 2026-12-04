@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 public final class TaskLifecycle {
     private final Object lock;
     private final Set<String> finishing = new HashSet<>();
+    private volatile boolean hasFinishingTasks;
 
     public TaskLifecycle(final Object lock) {
         this.lock = lock;
@@ -50,14 +51,17 @@ public final class TaskLifecycle {
             if (!finishing.add(world)) {
                 return false;
             }
+            hasFinishingTasks = true;
             try {
                 final boolean finished = TaskStart.finish(tasks, world, task, save);
                 if (!finished) {
                     finishing.remove(world);
+                    hasFinishingTasks = !finishing.isEmpty();
                 }
                 return finished;
             } catch (RuntimeException | Error e) {
                 finishing.remove(world);
+                hasFinishingTasks = !finishing.isEmpty();
                 throw e;
             }
         }
@@ -66,6 +70,7 @@ public final class TaskLifecycle {
     public void finishEventsComplete(final String world) {
         synchronized (lock) {
             finishing.remove(world);
+            hasFinishingTasks = !finishing.isEmpty();
         }
     }
 
@@ -76,8 +81,6 @@ public final class TaskLifecycle {
     }
 
     public boolean hasFinishingTasks() {
-        synchronized (lock) {
-            return !finishing.isEmpty();
-        }
+        return hasFinishingTasks;
     }
 }
