@@ -41,6 +41,7 @@ public final class TaskStart {
         REJECTED,
         BUSY,
         NO_TASK,
+        ADMISSION_HELD,
         CANCELLED_TASK,
         SAVED_TASK_EXISTS,
         LOAD_FAILED,

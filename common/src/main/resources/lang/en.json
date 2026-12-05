@@ -63,6 +63,8 @@
   "format_start_limit": "Your host has limited the maximum pre-generation radius to %s to avoid excessive disk space usage. Reduce the radius or contact your host if you wish to have this limit removed.",
   "format_start_busy": "Another Chunky instance is managing tasks. Try again later.",
   "format_start_rejected": "Could not schedule the task for %s. Try again after the server is available.",
+  "format_task_admission_held": "Chunky task starts are paused by a server safety hold.",
+  "format_task_admission_unavailable": "Chunky task admission hold could not be opened; task starts will stay blocked.",
   "format_started_already": "Task already started for %s!",
   "format_tasks_busy": "Could not safely read or lock task files; saved tasks were left unchanged.",
   "format_world": "World changed to %s.",

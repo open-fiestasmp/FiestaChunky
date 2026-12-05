@@ -94,6 +94,7 @@ public class StartCommand implements ChunkyCommand {
             case STARTED -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START, selection.world().getName(), translate("shape_" + selection.shape()), Formatting.number(selection.centerX()), Formatting.number(selection.centerZ()), Formatting.radius(selection));
             case ALREADY_RUNNING -> sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, selection.world().getName());
             case BUSY -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, selection.world().getName());
+            case ADMISSION_HELD -> sender.sendMessagePrefixed(TranslationKey.FORMAT_TASK_ADMISSION_HELD);
             case SAVED_TASK_EXISTS -> {
                 chunky.setPendingAction(sender, () -> start(sender, selection, true));
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_START_CONFIRM, "/chunky continue", "/chunky confirm");

@@ -54,6 +54,10 @@ public class ContinueCommand implements ChunkyCommand {
                     foundTask = true;
                     sender.sendMessagePrefixed(TranslationKey.FORMAT_CONTINUE_FAILED, world.getName());
                 }
+                case ADMISSION_HELD -> {
+                    foundTask = true;
+                    sender.sendMessagePrefixed(TranslationKey.FORMAT_TASK_ADMISSION_HELD);
+                }
                 case REJECTED, SHUTTING_DOWN -> {
                     foundTask = true;
                     sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, world.getName());

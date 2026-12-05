@@ -163,6 +163,8 @@ public class TrimCommand implements ChunkyCommand {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, world);
             } else if (result == TaskStart.Result.BUSY) {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, world);
+            } else if (result == TaskStart.Result.ADMISSION_HELD) {
+                sender.sendMessagePrefixed(TranslationKey.FORMAT_TASK_ADMISSION_HELD);
             } else if (result != TaskStart.Result.STARTED) {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, world);
             }

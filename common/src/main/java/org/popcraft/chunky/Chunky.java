@@ -35,12 +35,14 @@ import org.popcraft.chunky.util.Input;
 import org.popcraft.chunky.util.PendingAction;
 import org.popcraft.chunky.util.PlayerPauseTask;
 import org.popcraft.chunky.util.RegionCache;
+import org.popcraft.chunky.util.TaskAdmissionGate;
 import org.popcraft.chunky.util.TaskLoader;
 import org.popcraft.chunky.util.TaskLifecycle;
 import org.popcraft.chunky.util.TaskProcessLock;
 import org.popcraft.chunky.util.TaskLogger;
 import org.popcraft.chunky.util.TaskScheduler;
 import org.popcraft.chunky.util.TaskStart;
+import org.popcraft.chunky.util.TranslationKey;
 import org.popcraft.chunky.util.Translator;
 import org.popcraft.chunky.util.Version;
 
@@ -66,9 +68,10 @@ public class Chunky {
     private final Selection.Builder selection;
     private final TaskScheduler scheduler = new TaskScheduler();
     private final TaskProcessLock taskProcessLock;
+    private final TaskAdmissionGate taskAdmissionGate;
     private final ConcurrentMap<String, GenerationTask> generationTasks = new ConcurrentHashMap<>();
     private final Object taskLifecycleLock = new Object();
-    private final TaskLifecycle taskLifecycle = new TaskLifecycle(taskLifecycleLock);
+    private final TaskLifecycle taskLifecycle;
     private final ConcurrentMap<String, TrimCommand.Task> trimTasks = new ConcurrentHashMap<>();
     private final Map<String, PendingAction> pendingActions = new HashMap<>();
     private final RegionCache regionCache = new RegionCache();
@@ -85,8 +88,13 @@ public class Chunky {
         this.taskLoader = new TaskLoader(this);
         try {
             this.taskProcessLock = new TaskProcessLock(taskLoader.getSavePath());
+            this.taskAdmissionGate = new TaskAdmissionGate(config.getTaskAdmissionHoldFile());
         } catch (IOException e) {
-            throw new UncheckedIOException("Could not initialize Chunky task lock", e);
+            throw new UncheckedIOException("Could not initialize Chunky task locks", e);
+        }
+        this.taskLifecycle = new TaskLifecycle(taskLifecycleLock, taskAdmissionGate);
+        if (taskAdmissionGate.isUnavailable()) {
+            server.getConsole().sendMessagePrefixed(TranslationKey.FORMAT_TASK_ADMISSION_UNAVAILABLE);
         }
         this.eventBus = new EventBus();
         new TaskLogger(this).register(eventBus);
@@ -111,6 +119,7 @@ public class Chunky {
             taskLoader.saveTasks();
         } finally {
             releaseTaskProcessLockIfIdle();
+            taskAdmissionGate.close();
             ChunkyProvider.unregister();
         }
     }
