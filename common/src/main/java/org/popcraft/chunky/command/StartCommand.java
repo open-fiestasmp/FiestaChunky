@@ -82,20 +82,25 @@ public class StartCommand implements ChunkyCommand {
             sender.sendMessagePrefixed(TranslationKey.FORMAT_START_LIMIT, Formatting.number(chunky.getLimit()));
             return;
         }
-        final Runnable startAction = () -> {
-            final GenerationTask generationTask = new GenerationTask(chunky, current);
-            if (sender.isPlayer()) {
-                generationTask.setOwner(sender.getName());
+        start(sender, current, false);
+    }
+
+    private void start(final Sender sender, final Selection selection, final boolean replaceSavedTask) {
+        final GenerationTask generationTask = new GenerationTask(chunky, selection);
+        if (sender.isPlayer()) {
+            generationTask.setOwner(sender.getName());
+        }
+        switch (chunky.startGenerationTask(generationTask, replaceSavedTask)) {
+            case STARTED -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START, selection.world().getName(), translate("shape_" + selection.shape()), Formatting.number(selection.centerX()), Formatting.number(selection.centerZ()), Formatting.radius(selection));
+            case ALREADY_RUNNING -> sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, selection.world().getName());
+            case BUSY -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, selection.world().getName());
+            case ADMISSION_HELD -> sender.sendMessagePrefixed(TranslationKey.FORMAT_TASK_ADMISSION_HELD);
+            case SAVED_TASK_EXISTS -> {
+                chunky.setPendingAction(sender, () -> start(sender, selection, true));
+                sender.sendMessagePrefixed(TranslationKey.FORMAT_START_CONFIRM, "/chunky continue", "/chunky confirm");
             }
-            chunky.getGenerationTasks().put(current.world().getName(), generationTask);
-            chunky.getScheduler().runTask(generationTask);
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_START, current.world().getName(), translate("shape_" + current.shape()), Formatting.number(current.centerX()), Formatting.number(current.centerZ()), Formatting.radius(current));
-        };
-        if (chunky.getTaskLoader().loadTask(current.world()).filter(task -> !task.isCancelled()).isPresent()) {
-            chunky.setPendingAction(sender, startAction);
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_START_CONFIRM, "/chunky continue", "/chunky confirm");
-        } else {
-            startAction.run();
+            case LOAD_FAILED -> sender.sendMessagePrefixed(TranslationKey.FORMAT_CONTINUE_FAILED, selection.world().getName());
+            case REJECTED, SHUTTING_DOWN, NO_TASK, CANCELLED_TASK -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, selection.world().getName());
         }
     }
 

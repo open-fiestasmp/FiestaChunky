@@ -12,6 +12,19 @@ Pre-generate chunks, quickly, efficiently, and safely!
 - [Pre-generating Chunks](https://github.com/pop4959/Chunky/wiki/Pregeneration)
 - [Command Reference](https://github.com/pop4959/Chunky/wiki/Commands)
 
+## Fiesta world-tier coordination
+
+This fork exposes `Chunky#getTaskProcessLockPath()` for the Fiesta Paper
+world-tier integration. Generation, trim, and region offload use the same
+process lock, so only one can run at a time. The Paper integration fails closed
+when Chunky is installed without this API.
+
+An optional `task-admission-hold-file` setting can block new generation,
+continue, and trim tasks while the configured file exists. Chunky checks it
+under a sibling `.lock` file before scheduling work; external guards should use
+the same POSIX file lock while creating or removing the hold file. Read errors
+keep task admission closed.
+
 ## Support
 
 For questions about Chunky, first try the [Wiki](https://github.com/pop4959/Chunky/wiki) to see if your question is already answered there.
