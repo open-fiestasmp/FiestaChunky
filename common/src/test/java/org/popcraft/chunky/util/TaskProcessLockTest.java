@@ -20,9 +20,12 @@ public class TaskProcessLockTest {
 
     @Test
     public void lockPreventsOverlappingPluginLifecycles() throws Exception {
-        final TaskProcessLock current = new TaskProcessLock(temporaryFolder.getRoot().toPath());
-        final TaskProcessLock reloaded = new TaskProcessLock(temporaryFolder.getRoot().toPath());
+        final Path directory = temporaryFolder.getRoot().toPath();
+        final TaskProcessLock current = new TaskProcessLock(directory);
+        final TaskProcessLock reloaded = new TaskProcessLock(directory);
 
+        assertEquals(directory.resolve("active-task.lock").toAbsolutePath().normalize(), current.getLockPath());
+        assertTrue(current.tryAcquire());
         assertTrue(current.tryAcquire());
         assertFalse(reloaded.tryAcquire());
         current.release();
