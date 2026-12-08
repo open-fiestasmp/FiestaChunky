@@ -15,6 +15,7 @@ import org.popcraft.chunky.shape.ShapeType;
 import org.popcraft.chunky.util.ChunkCoordinate;
 import org.popcraft.chunky.util.Formatting;
 import org.popcraft.chunky.util.Input;
+import org.popcraft.chunky.util.TaskStart;
 import org.popcraft.chunky.util.TranslationKey;
 
 import java.io.IOException;
@@ -100,16 +101,19 @@ public class TrimCommand implements ChunkyCommand {
         final boolean inhabitedTimeCheck = inhabitedTime < Integer.MAX_VALUE;
         final Selection selection = chunky.getSelection().build();
         final Shape shape = ShapeFactory.getShape(selection);
-        final Runnable deletionAction = () -> chunky.getScheduler().runTask(() -> {
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_START, selection.world().getName(), translate("shape_" + selection.shape()), Formatting.number(selection.centerX()), Formatting.number(selection.centerZ()), Formatting.radius(selection));
-            TrimCommand.Task trimTask = new TrimCommand.Task();
-            chunky.getTrimTasks().put(selection.world().getName(), trimTask);
-            final Optional<Path> regionPath = selection.world().getRegionDirectory();
+        final String world = selection.world().getName();
+        final TrimCommand.Task trimTask = new TrimCommand.Task();
+        final Runnable trimAction = () -> {
             final AtomicLong finishedRegions = new AtomicLong();
             final AtomicLong deleted = new AtomicLong();
             final long startTime = System.currentTimeMillis();
             final AtomicLong updateTime = new AtomicLong(startTime);
             try {
+                if (trimTask.isCancelled()) {
+                    return;
+                }
+                sender.sendMessagePrefixed(TranslationKey.FORMAT_START, world, translate("shape_" + selection.shape()), Formatting.number(selection.centerX()), Formatting.number(selection.centerZ()), Formatting.radius(selection));
+                final Optional<Path> regionPath = selection.world().getRegionDirectory();
                 if (regionPath.isPresent()) {
                     try (final Stream<Path> files = Files.list(regionPath.get())) {
                         final List<Path> regions = files
@@ -133,13 +137,23 @@ public class TrimCommand implements ChunkyCommand {
                         }
                     }
                 }
+                final long totalTime = System.currentTimeMillis() - startTime;
+                sender.sendMessagePrefixed(TranslationKey.TASK_TRIM, deleted.get(), world, String.format("%.3f", totalTime / 1e3f));
             } catch (IOException e) {
                 e.printStackTrace();
+            } finally {
+                chunky.getTrimTasks().remove(world, trimTask);
+                chunky.releaseTaskProcessLockIfIdle();
             }
-            final long totalTime = System.currentTimeMillis() - startTime;
-            chunky.getTrimTasks().remove(selection.world().getName());
-            sender.sendMessagePrefixed(TranslationKey.TASK_TRIM, deleted.get(), selection.world().getName(), String.format("%.3f", totalTime / 1e3f));
-        });
+        };
+        final Runnable deletionAction = () -> {
+            switch (chunky.startTrimTask(world, trimTask, trimAction)) {
+                case STARTED -> { }
+                case ALREADY_RUNNING -> sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, world);
+                case BUSY -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, world);
+                case REJECTED, SHUTTING_DOWN -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, world);
+            }
+        };
         chunky.setPendingAction(sender, deletionAction);
         sender.sendMessagePrefixed(inside ? TranslationKey.FORMAT_TRIM_CONFIRM_INSIDE : TranslationKey.FORMAT_TRIM_CONFIRM, selection.world().getName(), translate("shape_" + selection.shape()), Formatting.number(selection.centerX()), Formatting.number(selection.centerZ()), Formatting.radius(selection), "/chunky confirm");
         if (inhabitedTimeCheck) {
@@ -277,7 +291,7 @@ public class TrimCommand implements ChunkyCommand {
     }
 
     public static final class Task {
-        private boolean cancelled;
+        private volatile boolean cancelled;
 
         public boolean isCancelled() {
             return cancelled;
