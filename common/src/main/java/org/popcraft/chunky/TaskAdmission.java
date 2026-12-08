@@ -7,11 +7,14 @@ final class TaskAdmission {
     private volatile boolean stopped;
     private volatile boolean cancelled;
 
-    synchronized <T> CompletableFuture<T> start(final boolean alreadyGenerated, final Supplier<CompletableFuture<T>> generation) {
-        if (stopped || alreadyGenerated) {
-            return CompletableFuture.completedFuture(null);
+    synchronized CompletableFuture<Boolean> start(final boolean alreadyGenerated, final Supplier<CompletableFuture<?>> generation) {
+        if (stopped) {
+            return CompletableFuture.completedFuture(false);
         }
-        return generation.get();
+        if (alreadyGenerated) {
+            return CompletableFuture.completedFuture(true);
+        }
+        return generation.get().thenApply(ignored -> true);
     }
 
     synchronized void stop(final boolean cancelled) {

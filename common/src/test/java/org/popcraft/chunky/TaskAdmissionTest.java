@@ -18,12 +18,13 @@ public class TaskAdmissionTest {
 
         admission.stop(false);
 
-        admission.start(false, () -> {
+        final boolean processed = admission.start(false, () -> {
             requested.set(true);
             return new CompletableFuture<>();
-        });
+        }).join();
 
         assertFalse(requested.get());
+        assertFalse(processed);
     }
 
     @Test
@@ -31,12 +32,43 @@ public class TaskAdmissionTest {
         final TaskAdmission admission = new TaskAdmission();
         final AtomicBoolean requested = new AtomicBoolean();
 
-        admission.start(true, () -> {
+        final boolean processed = admission.start(true, () -> {
             requested.set(true);
             return new CompletableFuture<>();
-        });
+        }).join();
 
         assertFalse(requested.get());
+        assertTrue(processed);
+    }
+
+    @Test
+    public void stopDuringGeneratedCheckDoesNotCountUnscheduledChunk() {
+        final TaskAdmission admission = new TaskAdmission();
+        final CompletableFuture<Boolean> generatedCheck = new CompletableFuture<>();
+        final AtomicBoolean requested = new AtomicBoolean();
+        final CompletableFuture<Boolean> processed = generatedCheck.thenCompose(alreadyGenerated ->
+                admission.start(alreadyGenerated, () -> {
+                    requested.set(true);
+                    return new CompletableFuture<>();
+                }));
+
+        admission.stop(false);
+        generatedCheck.complete(false);
+
+        assertFalse(processed.join());
+        assertFalse(requested.get());
+    }
+
+    @Test
+    public void stopAfterAdmissionKeepsInFlightSuccess() {
+        final TaskAdmission admission = new TaskAdmission();
+        final CompletableFuture<Void> generation = new CompletableFuture<>();
+        final CompletableFuture<Boolean> processed = admission.start(false, () -> generation);
+
+        admission.stop(false);
+        generation.complete(null);
+
+        assertTrue(processed.join());
     }
 
     @Test(timeout = 5000)

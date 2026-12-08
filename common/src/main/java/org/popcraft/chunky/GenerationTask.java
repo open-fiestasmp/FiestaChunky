@@ -170,7 +170,7 @@ public class GenerationTask implements Runnable {
                                     generationRequested.set(true);
                                     return selection.world().getChunkAtAsync(chunk.x(), chunk.z());
                                 }))
-                                .whenComplete((ignored, throwable) -> {
+                                .whenComplete((processed, throwable) -> {
                                     try {
                                         if (throwable != null) {
                                             if (generationRequested.get()) {
@@ -178,7 +178,7 @@ public class GenerationTask implements Runnable {
                                             }
                                             failure.compareAndSet(null, throwable);
                                             stop(false);
-                                        } else {
+                                        } else if (Boolean.TRUE.equals(processed)) {
                                             update(chunk.x(), chunk.z(), true);
                                         }
                                     } catch (Throwable callbackFailure) {
