@@ -13,7 +13,6 @@ import org.popcraft.chunky.util.ChunkCoordinate;
 import org.popcraft.chunky.util.Input;
 import org.popcraft.chunky.util.Pair;
 import org.popcraft.chunky.util.RegionCache;
-import org.popcraft.chunky.util.TaskStart;
 import org.popcraft.chunky.util.TranslationKey;
 
 import java.util.Deque;
@@ -214,12 +213,26 @@ public class GenerationTask implements Runnable {
         final Throwable taskFailure = failure.get();
         final String world = selection.world().getName();
         if (uncertainWork.get()) {
+            final boolean saved;
             try {
-                if (TaskStart.save(chunky.getGenerationTasks(), world, this, () -> chunky.getTaskLoader().saveTask(this))) {
-                    chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_GENERATION_UNCERTAIN, world);
-                }
+                saved = chunky.beginGenerationTaskFinish(world, this, () -> chunky.getTaskLoader().saveTask(this));
             } catch (RuntimeException | Error saveFailure) {
                 chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_SAVE_FAILED, world);
+                return;
+            }
+            if (saved) {
+                try {
+                    chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_GENERATION_UNCERTAIN, world);
+                    chunky.getEventBus().call(new GenerationTaskFinishEvent(this));
+                } finally {
+                    try {
+                        chunky.finishGenerationTaskEventsComplete(world);
+                    } finally {
+                        chunky.releaseTaskProcessLockIfIdle();
+                    }
+                }
+            } else {
+                chunky.releaseTaskProcessLockIfIdle();
             }
             return;
         }
