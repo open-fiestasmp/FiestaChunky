@@ -23,7 +23,9 @@ public class PauseCommand implements ChunkyCommand {
     public void execute(final Sender sender, final CommandArguments arguments) {
         final Map<String, GenerationTask> generationTasks = chunky.getGenerationTasks();
         if (generationTasks.isEmpty()) {
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_PAUSE_NO_TASKS);
+            if (sender.isPlayer()) {
+                sender.sendMessagePrefixed(TranslationKey.FORMAT_PAUSE_NO_TASKS);
+            }
             return;
         }
         if (arguments.size() > 0) {
