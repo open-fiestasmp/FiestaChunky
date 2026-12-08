@@ -84,7 +84,7 @@ public class Chunky {
         this.config = config;
         this.taskLoader = new TaskLoader(this);
         try {
-            this.taskProcessLock = new TaskProcessLock(config.getDirectory().resolve("tasks"));
+            this.taskProcessLock = new TaskProcessLock(config.getDataDirectory().resolve("tasks"));
         } catch (IOException e) {
             throw new UncheckedIOException("Could not initialize Chunky task lock", e);
         }
