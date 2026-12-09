@@ -14,6 +14,7 @@ import org.popcraft.chunky.util.TranslationKey;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -50,7 +51,8 @@ public class PauseCommandTest {
     }
 
     private Chunky createChunky() throws IOException {
-        final Config config = new GsonConfig(temporaryFolder.newFolder().toPath().resolve("config.yml"));
+        final Path directory = temporaryFolder.newFolder().toPath();
+        final Config config = new GsonConfig(directory.resolve("config.json"), directory.resolve("data"));
         final World world = proxy(World.class, (proxy, method, args) ->
             method.getName().equals("getName") ? "world" : null
         );
