@@ -64,6 +64,23 @@ public class TaskAdmissionGateTest {
         }
     }
 
+    @Test
+    public void symlinkedLockFileFailsClosed() throws Exception {
+        final Path directory = Files.createTempDirectory("chunky-admission-symlink");
+        final Path holdFile = directory.resolve("hold");
+        final Path lockFile = directory.resolve("hold.lock");
+        final Path target = directory.resolve("other");
+        Files.writeString(target, "");
+        Files.createSymbolicLink(lockFile, target);
+        final AtomicBoolean started = new AtomicBoolean();
+        try (TaskAdmissionGate gate = new TaskAdmissionGate(Optional.of(holdFile))) {
+            assertTrue(gate.isUnavailable());
+            assertEquals(TaskStart.Result.ADMISSION_HELD,
+                    gate.tryStart(() -> start(started)));
+            assertFalse(started.get());
+        }
+    }
+
     private static TaskStart.Result start(final AtomicBoolean started) {
         started.set(true);
         return TaskStart.Result.STARTED;

@@ -35,8 +35,21 @@ public final class TaskAdmissionGate implements AutoCloseable {
         try {
             Files.createDirectories(parent);
             channel = FileChannel.open(this.holdFile.resolveSibling(this.holdFile.getFileName() + ".lock"),
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        } catch (IOException ignored) {
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            final Path lockFile = this.holdFile.resolveSibling(this.holdFile.getFileName() + ".lock");
+            if (!Files.readAttributes(lockFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
+                channel.close();
+                channel = null;
+            }
+        } catch (IOException | SecurityException | UnsupportedOperationException ignored) {
+            if (channel != null) {
+                try {
+                    channel.close();
+                } catch (IOException closeFailure) {
+                    ignored.addSuppressed(closeFailure);
+                }
+                channel = null;
+            }
         }
         this.lockChannel = channel;
     }
