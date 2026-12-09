@@ -111,12 +111,27 @@ public class TaskStartTest {
     }
 
     @Test
-    public void saveFailureDoesNotReleaseClaim() {
+    public void finishFailureDoesNotReleaseClaim() {
         final ConcurrentMap<String, Object> tasks = new ConcurrentHashMap<>();
         final Object task = new Object();
         tasks.put("world", task);
         try {
             TaskStart.finish(tasks, "world", task, () -> {
+                throw new IllegalStateException("disk failure");
+            });
+            fail("expected save failure");
+        } catch (IllegalStateException expected) {
+            assertSame(task, tasks.get("world"));
+        }
+    }
+
+    @Test
+    public void saveFailureDoesNotReleaseClaim() {
+        final ConcurrentMap<String, Object> tasks = new ConcurrentHashMap<>();
+        final Object task = new Object();
+        tasks.put("world", task);
+        try {
+            TaskStart.save(tasks, "world", task, () -> {
                 throw new IllegalStateException("disk failure");
             });
             fail("expected save failure");
