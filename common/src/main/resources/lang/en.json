@@ -54,6 +54,8 @@
   "format_start_disk": "The server only has %s disk space remaining, but the estimated disk space required for the task is %s. If you wish to start anyway, type '%s'.",
   "format_start_limit": "Your host has limited the maximum pre-generation radius to %s to avoid excessive disk space usage. Reduce the radius or contact your host if you wish to have this limit removed.",
   "format_start_rejected": "Unable to start a task for %s because the Chunky scheduler is shutting down or rejected the task.",
+  "format_task_admission_held": "Chunky task starts are paused by a server safety hold.",
+  "format_task_admission_unavailable": "Chunky task admission hold could not be opened; task starts will stay blocked.",
   "format_started_already": "Task already started for %s!",
   "format_world": "World changed to %s.",
   "format_worldborder_too_large": "&eNotice: Your world border is currently set larger than the maximum of %s configured in server.properties. This is normally an error and can cause issues.",

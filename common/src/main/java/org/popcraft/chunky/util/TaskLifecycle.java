@@ -7,19 +7,27 @@ import java.util.function.Consumer;
 
 public final class TaskLifecycle {
     private final Object lock;
+    private final TaskAdmissionGate admissionGate;
     private final Set<String> finishing = new HashSet<>();
 
     public TaskLifecycle(final Object lock) {
+        this(lock, TaskAdmissionGate.unrestricted());
+    }
+
+    public TaskLifecycle(final Object lock, final TaskAdmissionGate admissionGate) {
         this.lock = lock;
+        this.admissionGate = admissionGate;
     }
 
     public <T> TaskStart.Result submit(final ConcurrentMap<String, T> tasks, final String world, final T task, final Consumer<T> scheduler) {
-        synchronized (lock) {
-            if (finishing.contains(world)) {
-                return TaskStart.Result.ALREADY_RUNNING;
+        return admissionGate.tryStart(() -> {
+            synchronized (lock) {
+                if (finishing.contains(world)) {
+                    return TaskStart.Result.ALREADY_RUNNING;
+                }
+                return TaskStart.submit(tasks, world, task, scheduler);
             }
-            return TaskStart.submit(tasks, world, task, scheduler);
-        }
+        });
     }
 
     /** Keep the world reserved until the finished task's events have been sent. */

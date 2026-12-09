@@ -2,12 +2,15 @@ package org.popcraft.chunky.util;
 
 import org.junit.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -15,6 +18,23 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class TaskLifecycleTest {
+    @Test
+    public void admissionHoldRejectsTaskBeforeScheduling() throws Exception {
+        final Path directory = Files.createTempDirectory("chunky-lifecycle-admission");
+        final Path holdFile = directory.resolve("hold");
+        Files.writeString(holdFile, "target\n");
+        final AtomicInteger scheduled = new AtomicInteger();
+        try (TaskAdmissionGate gate = new TaskAdmissionGate(Optional.of(holdFile))) {
+            final TaskLifecycle lifecycle = new TaskLifecycle(new Object(), gate);
+            final ConcurrentMap<String, Object> tasks = new ConcurrentHashMap<>();
+
+            assertEquals(TaskStart.Result.ADMISSION_HELD,
+                    lifecycle.submit(tasks, "world", new Object(), ignored -> scheduled.incrementAndGet()));
+            assertTrue(tasks.isEmpty());
+            assertEquals(0, scheduled.get());
+        }
+    }
+
     @Test
     public void replacementCannotStartUntilFinishEventsComplete() {
         final TaskLifecycle lifecycle = new TaskLifecycle(new Object());

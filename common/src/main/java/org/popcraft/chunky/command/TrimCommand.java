@@ -151,6 +151,7 @@ public class TrimCommand implements ChunkyCommand {
                 case STARTED -> { }
                 case ALREADY_RUNNING -> sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, world);
                 case BUSY -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, world);
+                case ADMISSION_HELD -> sender.sendMessagePrefixed(TranslationKey.FORMAT_TASK_ADMISSION_HELD);
                 case REJECTED, SHUTTING_DOWN -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, world);
             }
         };
