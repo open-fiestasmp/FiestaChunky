@@ -65,6 +65,8 @@ public final class TranslationKey {
     public static final String FORMAT_START_LIMIT = "format_start_limit";
     public static final String FORMAT_START_BUSY = "format_start_busy";
     public static final String FORMAT_START_REJECTED = "format_start_rejected";
+    public static final String FORMAT_TASK_ADMISSION_HELD = "format_task_admission_held";
+    public static final String FORMAT_TASK_ADMISSION_UNAVAILABLE = "format_task_admission_unavailable";
     public static final String FORMAT_STARTED_ALREADY = "format_started_already";
     public static final String FORMAT_WORLD = "format_world";
     public static final String FORMAT_WORLD_NOT_FOUND = "format_world_not_found";

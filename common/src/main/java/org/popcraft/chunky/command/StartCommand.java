@@ -88,6 +88,7 @@ public class StartCommand implements ChunkyCommand {
                 case STARTED -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START, current.world().getName(), translate("shape_" + current.shape()), Formatting.number(current.centerX()), Formatting.number(current.centerZ()), Formatting.radius(current));
                 case ALREADY_RUNNING -> sender.sendMessagePrefixed(TranslationKey.FORMAT_STARTED_ALREADY, current.world().getName());
                 case BUSY -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_BUSY, current.world().getName());
+                case ADMISSION_HELD -> sender.sendMessagePrefixed(TranslationKey.FORMAT_TASK_ADMISSION_HELD);
                 case REJECTED, SHUTTING_DOWN -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, current.world().getName());
                 case NO_TASK, CANCELLED_TASK, LOAD_FAILED -> sender.sendMessagePrefixed(TranslationKey.FORMAT_START_REJECTED, current.world().getName());
             }

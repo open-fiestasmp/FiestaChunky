@@ -51,6 +51,7 @@ public final class TaskStart {
     public enum Result {
         STARTED,
         ALREADY_RUNNING,
+        ADMISSION_HELD,
         REJECTED,
         BUSY,
         NO_TASK,
