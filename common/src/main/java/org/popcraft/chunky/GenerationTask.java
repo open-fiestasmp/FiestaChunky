@@ -14,6 +14,7 @@ import org.popcraft.chunky.util.Input;
 import org.popcraft.chunky.util.Pair;
 import org.popcraft.chunky.util.RegionCache;
 import org.popcraft.chunky.util.TranslationKey;
+import org.popcraft.chunky.util.TaskStart;
 
 import java.util.Deque;
 import java.util.concurrent.CompletableFuture;
@@ -213,25 +214,13 @@ public class GenerationTask implements Runnable {
         final Throwable taskFailure = failure.get();
         final String world = selection.world().getName();
         if (uncertainWork.get()) {
-            final boolean saved;
             try {
-                saved = chunky.beginGenerationTaskFinish(world, this, () -> chunky.getTaskLoader().saveTask(this));
+                if (TaskStart.save(chunky.getGenerationTasks(), world, this, () -> chunky.getTaskLoader().saveTask(this))) {
+                    chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_GENERATION_UNCERTAIN, world);
+                }
             } catch (RuntimeException | Error saveFailure) {
                 chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_SAVE_FAILED, world);
-                return;
-            }
-            if (saved) {
-                try {
-                    chunky.getServer().getConsole().sendMessagePrefixed(TranslationKey.TASK_GENERATION_UNCERTAIN, world);
-                    chunky.getEventBus().call(new GenerationTaskFinishEvent(this));
-                } finally {
-                    try {
-                        chunky.finishGenerationTaskEventsComplete(world);
-                    } finally {
-                        chunky.releaseTaskProcessLockIfIdle();
-                    }
-                }
-            } else {
+            } finally {
                 chunky.releaseTaskProcessLockIfIdle();
             }
             return;
