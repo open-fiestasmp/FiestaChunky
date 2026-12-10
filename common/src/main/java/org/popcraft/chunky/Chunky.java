@@ -117,32 +117,32 @@ public class Chunky {
     }
 
     public TaskStart.Result startGenerationTask(final GenerationTask task) {
-        synchronized (taskLifecycleLock) {
+        final String world = task.getSelection().world().getName();
+        return taskLifecycle.submit(world, () -> {
             if (!acceptingTasks) {
                 return TaskStart.Result.SHUTTING_DOWN;
             }
-            final String world = task.getSelection().world().getName();
-            if (trimTasks.containsKey(world) || taskLifecycle.isFinishing(world)) {
+            if (trimTasks.containsKey(world)) {
                 return TaskStart.Result.ALREADY_RUNNING;
             }
             if (!taskProcessLock.tryAcquire()) {
                 return TaskStart.Result.BUSY;
             }
             try {
-                return taskLifecycle.submit(generationTasks, world, task, scheduler::runTask);
+                return TaskStart.submit(generationTasks, world, task, scheduler::runTask);
             } finally {
                 releaseTaskProcessLockIfIdle();
             }
-        }
+        });
     }
 
     public TaskStart.Result continueGenerationTask(final World world) {
-        synchronized (taskLifecycleLock) {
+        final String worldName = world.getName();
+        return taskLifecycle.submit(worldName, () -> {
             if (!acceptingTasks) {
                 return TaskStart.Result.SHUTTING_DOWN;
             }
-            final String worldName = world.getName();
-            if (generationTasks.containsKey(worldName) || trimTasks.containsKey(worldName) || taskLifecycle.isFinishing(worldName)) {
+            if (generationTasks.containsKey(worldName) || trimTasks.containsKey(worldName)) {
                 return TaskStart.Result.ALREADY_RUNNING;
             }
             if (!taskProcessLock.tryAcquire()) {
@@ -165,11 +165,11 @@ public class Chunky {
                 if (task.isCancelled()) {
                     return TaskStart.Result.CANCELLED_TASK;
                 }
-                return taskLifecycle.submit(generationTasks, worldName, task, scheduler::runTask);
+                return TaskStart.submit(generationTasks, worldName, task, scheduler::runTask);
             } finally {
                 releaseTaskProcessLockIfIdle();
             }
-        }
+        });
     }
 
     public boolean stopGenerationTask(final String world, final boolean cancelled) {
@@ -229,22 +229,22 @@ public class Chunky {
     }
 
     public TaskStart.Result startTrimTask(final String world, final TrimCommand.Task task, final Runnable action) {
-        synchronized (taskLifecycleLock) {
+        return taskLifecycle.submit(world, () -> {
             if (!acceptingTasks) {
                 return TaskStart.Result.SHUTTING_DOWN;
             }
-            if (generationTasks.containsKey(world) || taskLifecycle.isFinishing(world)) {
+            if (generationTasks.containsKey(world)) {
                 return TaskStart.Result.ALREADY_RUNNING;
             }
             if (!taskProcessLock.tryAcquire()) {
                 return TaskStart.Result.BUSY;
             }
             try {
-                return taskLifecycle.submit(trimTasks, world, task, ignored -> scheduler.runTask(action));
+                return TaskStart.submit(trimTasks, world, task, ignored -> scheduler.runTask(action));
             } finally {
                 releaseTaskProcessLockIfIdle();
             }
-        }
+        });
     }
 
     public void releaseTaskProcessLockIfIdle() {

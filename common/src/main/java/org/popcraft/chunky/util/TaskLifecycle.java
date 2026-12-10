@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public final class TaskLifecycle {
     private final Object lock;
@@ -20,12 +21,19 @@ public final class TaskLifecycle {
     }
 
     public <T> TaskStart.Result submit(final ConcurrentMap<String, T> tasks, final String world, final T task, final Consumer<T> scheduler) {
+        return submit(world, () -> TaskStart.submit(tasks, world, task, scheduler));
+    }
+
+    public TaskStart.Result submit(final String world, final Supplier<TaskStart.Result> submit) {
+        if (Thread.holdsLock(lock)) {
+            return TaskStart.Result.BUSY;
+        }
         return admissionGate.tryStart(() -> {
             synchronized (lock) {
                 if (finishing.contains(world)) {
                     return TaskStart.Result.ALREADY_RUNNING;
                 }
-                return TaskStart.submit(tasks, world, task, scheduler);
+                return submit.get();
             }
         });
     }

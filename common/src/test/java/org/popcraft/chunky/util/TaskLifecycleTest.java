@@ -36,6 +36,69 @@ public class TaskLifecycleTest {
     }
 
     @Test
+    public void submitFailsClosedWhenCalledWithLifecycleLockHeld() {
+        final Object lock = new Object();
+        final TaskLifecycle lifecycle = new TaskLifecycle(lock);
+        final ConcurrentMap<String, Object> tasks = new ConcurrentHashMap<>();
+        final AtomicInteger scheduled = new AtomicInteger();
+
+        synchronized (lock) {
+            assertEquals(TaskStart.Result.BUSY,
+                    lifecycle.submit(tasks, "world", new Object(), ignored -> scheduled.incrementAndGet()));
+        }
+        assertTrue(tasks.isEmpty());
+        assertEquals(0, scheduled.get());
+    }
+
+    @Test(timeout = 5000)
+    public void competingSubmissionsFinishWithoutLockInversion() throws Exception {
+        final Object lock = new Object();
+        final TaskLifecycle lifecycle = new TaskLifecycle(lock);
+        final CountDownLatch firstInTransaction = new CountDownLatch(1);
+        final CountDownLatch secondAttempting = new CountDownLatch(1);
+        final CountDownLatch releaseFirst = new CountDownLatch(1);
+        final AtomicReference<TaskStart.Result> firstResult = new AtomicReference<>();
+        final AtomicReference<TaskStart.Result> secondResult = new AtomicReference<>();
+        final Thread first = new Thread(() -> firstResult.set(lifecycle.submit("first", () -> {
+            firstInTransaction.countDown();
+            try {
+                if (!releaseFirst.await(1, TimeUnit.SECONDS)) {
+                    return TaskStart.Result.BUSY;
+                }
+                return TaskStart.Result.STARTED;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return TaskStart.Result.BUSY;
+            }
+        })));
+        final Thread second = new Thread(() -> {
+            secondAttempting.countDown();
+            secondResult.set(lifecycle.submit("second", () -> TaskStart.Result.STARTED));
+        });
+
+        first.start();
+        assertTrue(firstInTransaction.await(1, TimeUnit.SECONDS));
+        second.start();
+        assertTrue(secondAttempting.await(1, TimeUnit.SECONDS));
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        try {
+            while (second.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.yield();
+            }
+            assertEquals(Thread.State.BLOCKED, second.getState());
+        } finally {
+            releaseFirst.countDown();
+        }
+        first.join(1000);
+        second.join(1000);
+
+        assertFalse(first.isAlive());
+        assertFalse(second.isAlive());
+        assertEquals(TaskStart.Result.STARTED, firstResult.get());
+        assertEquals(TaskStart.Result.STARTED, secondResult.get());
+    }
+
+    @Test
     public void replacementCannotStartUntilFinishEventsComplete() {
         final TaskLifecycle lifecycle = new TaskLifecycle(new Object());
         final ConcurrentMap<String, Object> tasks = new ConcurrentHashMap<>();
