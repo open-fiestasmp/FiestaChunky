@@ -45,4 +45,14 @@ public final class TaskProcessLock {
         } catch (IOException ignored) {
         }
     }
+
+    public synchronized void closeIfIdle() {
+        if (lock != null && lock.isValid()) {
+            return;
+        }
+        try {
+            channel.close();
+        } catch (IOException ignored) {
+        }
+    }
 }

@@ -34,6 +34,24 @@ public class TaskProcessLockTest {
     }
 
     @Test
+    public void idleLockChannelClosesAfterDisableForReload() throws Exception {
+        final Path directory = temporaryFolder.getRoot().toPath();
+        final TaskProcessLock current = new TaskProcessLock(directory);
+        final TaskProcessLock reloaded = new TaskProcessLock(directory);
+
+        assertTrue(current.tryAcquire());
+        current.closeIfIdle();
+        assertTrue(current.tryAcquire());
+        assertFalse(reloaded.tryAcquire());
+
+        current.release();
+        current.closeIfIdle();
+        assertFalse(current.tryAcquire());
+        assertTrue(reloaded.tryAcquire());
+        reloaded.release();
+    }
+
+    @Test
     public void lockExcludesASecondServerProcess() throws Exception {
         final Path directory = temporaryFolder.getRoot().toPath();
         final String testClasses = Path.of(TaskProcessLockHolder.class.getProtectionDomain()
