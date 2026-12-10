@@ -19,11 +19,14 @@ public class ReloadCommand implements ChunkyCommand {
     public void execute(final Sender sender, final CommandArguments arguments) {
         final String type = arguments.next().orElse(null);
         if ("tasks".equals(type)) {
-            if (!chunky.getGenerationTasks().isEmpty()) {
+            if (!chunky.getGenerationTasks().isEmpty() || !chunky.getTrimTasks().isEmpty()) {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_RELOAD_TASKS_RUNNING);
                 return;
             }
-            chunky.getTaskLoader().reload();
+            if (!chunky.getTaskLoader().reload()) {
+                sender.sendMessagePrefixed(TranslationKey.FORMAT_RELOAD_TASKS_FAILED);
+                return;
+            }
         } else {
             final Config config = chunky.getServer().getConfig();
             config.reload();
