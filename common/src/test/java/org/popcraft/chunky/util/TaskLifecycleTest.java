@@ -51,6 +51,67 @@ public class TaskLifecycleTest {
     }
 
     @Test(timeout = 5000)
+    public void concurrentGateAndLifecycleLocksDoNotDeadlock() throws Exception {
+        final Path directory = Files.createTempDirectory("chunky-lifecycle-lock-order");
+        final Path holdFile = directory.resolve("hold");
+        final Object lock = new Object();
+        final CountDownLatch lifecycleLockHeld = new CountDownLatch(1);
+        final CountDownLatch gateCallbackEntered = new CountDownLatch(1);
+        final AtomicReference<TaskStart.Result> gateResult = new AtomicReference<>();
+        final AtomicReference<TaskStart.Result> lifecycleResult = new AtomicReference<>();
+
+        try (TaskAdmissionGate gate = new TaskAdmissionGate(Optional.of(holdFile))) {
+            final TaskLifecycle lifecycle = new TaskLifecycle(lock, gate);
+            final Thread lifecycleOwner = new Thread(() -> {
+                synchronized (lock) {
+                    lifecycleLockHeld.countDown();
+                    try {
+                        if (!gateCallbackEntered.await(1, TimeUnit.SECONDS)) {
+                            lifecycleResult.set(TaskStart.Result.BUSY);
+                            return;
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        lifecycleResult.set(TaskStart.Result.BUSY);
+                        return;
+                    }
+                    lifecycleResult.set(lifecycle.submit("world", () -> TaskStart.Result.STARTED));
+                }
+            });
+            final Thread gateOwner = new Thread(() -> {
+                try {
+                    if (!lifecycleLockHeld.await(1, TimeUnit.SECONDS)) {
+                        gateResult.set(TaskStart.Result.BUSY);
+                        return;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    gateResult.set(TaskStart.Result.BUSY);
+                    return;
+                }
+                gateResult.set(gate.tryStart(() -> {
+                    gateCallbackEntered.countDown();
+                    synchronized (lock) {
+                        return TaskStart.Result.STARTED;
+                    }
+                }));
+            });
+
+            lifecycleOwner.setDaemon(true);
+            gateOwner.setDaemon(true);
+            lifecycleOwner.start();
+            gateOwner.start();
+            lifecycleOwner.join(2000);
+            gateOwner.join(2000);
+
+            assertFalse(lifecycleOwner.isAlive());
+            assertFalse(gateOwner.isAlive());
+            assertEquals(TaskStart.Result.STARTED, gateResult.get());
+            assertEquals(TaskStart.Result.BUSY, lifecycleResult.get());
+        }
+    }
+
+    @Test(timeout = 5000)
     public void competingSubmissionsFinishWithoutLockInversion() throws Exception {
         final Object lock = new Object();
         final TaskLifecycle lifecycle = new TaskLifecycle(lock);
