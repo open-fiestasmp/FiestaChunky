@@ -1,6 +1,7 @@
 version: 2
 language: en
 continue-on-restart: false
+task-admission-hold-file: ""
 force-load-existing-chunks: false
 silent: false
 update-interval: 1
