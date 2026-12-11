@@ -38,7 +38,7 @@ public class GenerationTask implements Runnable {
     private final Shape shape;
     private final AtomicLong startTime = new AtomicLong();
     private final AtomicLong updateTime = new AtomicLong();
-    private final AtomicLong finishedChunks = new AtomicLong();
+    private final ChunkProgress finishedChunks = new ChunkProgress();
     private final Deque<Pair<Long, AtomicLong>> updateSamples = new ConcurrentLinkedDeque<>();
     private final Progress progress;
     private final RegionCache.WorldState worldState;
@@ -53,7 +53,7 @@ public class GenerationTask implements Runnable {
     public GenerationTask(final Chunky chunky, final Selection selection, final long count, final long time, final boolean cancelled) {
         this(chunky, selection);
         this.chunkIterator = ChunkIteratorFactory.getChunkIterator(selection, count);
-        this.finishedChunks.set(count);
+        this.finishedChunks.setCompletedCount(count);
         this.admission.restoreCancelled(cancelled);
         this.continued = true;
         this.prevTime = time;
@@ -69,11 +69,11 @@ public class GenerationTask implements Runnable {
         this.rateLimiter = new RateLimiter((long) SAMPLE_INTERVAL, selection.rateLimit());
     }
 
-    private synchronized void update(final int chunkX, final int chunkZ, final boolean loaded) {
+    private synchronized void update(final long sequence, final int chunkX, final int chunkZ, final boolean loaded) {
         if (admission.isStopped()) {
             return;
         }
-        progress.chunkCount = finishedChunks.addAndGet(1);
+        progress.chunkCount = finishedChunks.markCompleted(sequence);
         progress.percentComplete = 100f * progress.chunkCount / chunkIterator.total();
         final long currentTime = System.currentTimeMillis();
         final Pair<Long, AtomicLong> bin = updateSamples.peekLast();
@@ -89,7 +89,7 @@ public class GenerationTask implements Runnable {
         }
         final Pair<Long, AtomicLong> oldest = updateSamples.peek();
         final long oldestTime = oldest == null ? currentTime : oldest.left();
-        final long chunksLeft = chunkIterator.total() - finishedChunks.get();
+        final long chunksLeft = chunkIterator.total() - finishedChunks.completedCount();
         final double timeDiff = (currentTime - oldestTime) / 1e3;
         if (chunksLeft > 0 && timeDiff < 1e-1) {
             return;
@@ -145,7 +145,7 @@ public class GenerationTask implements Runnable {
         }
         lastAutomaticSave = currentTime;
         chunky.getTaskLoader().saveTask(this, autoSaveCount, autoSaveTime);
-        autoSaveCount = finishedChunks.get();
+        autoSaveCount = finishedChunks.completedCount();
         autoSaveTime = getTotalTime();
     }
 
@@ -170,18 +170,20 @@ public class GenerationTask implements Runnable {
                         null;
                 startTime.set(System.currentTimeMillis());
                 lastAutomaticSave = startTime.get();
-                autoSaveCount = finishedChunks.get();
+                autoSaveCount = finishedChunks.completedCount();
                 autoSaveTime = getTotalTime();
+                long sequence = finishedChunks.completedCount();
                 while (!admission.isStopped() && chunkIterator.hasNext()) {
                     final ChunkCoordinate chunk = chunkIterator.next();
+                    final long chunkSequence = sequence++;
                     final int chunkCenterX = (chunk.x() << 4) + 8;
                     final int chunkCenterZ = (chunk.z() << 4) + 8;
                     if (!shape.isBounding(chunkCenterX, chunkCenterZ)) {
-                        update(chunk.x(), chunk.z(), false);
+                        update(chunkSequence, chunk.x(), chunk.z(), false);
                         continue;
                     }
                     if (!forceLoadExistingChunks && worldState.isGenerated(chunk.x(), chunk.z())) {
-                        update(chunk.x(), chunk.z(), false);
+                        update(chunkSequence, chunk.x(), chunk.z(), false);
                         continue;
                     }
                     try {
@@ -236,7 +238,7 @@ public class GenerationTask implements Runnable {
                                     failure.compareAndSet(null, throwable);
                                     stop(false);
                                 } else if (Boolean.TRUE.equals(processed)) {
-                                    update(chunk.x(), chunk.z(), true);
+                                    update(chunkSequence, chunk.x(), chunk.z(), true);
                                 }
                             } catch (Throwable callbackFailure) {
                                 failure.compareAndSet(null, callbackFailure);
@@ -346,7 +348,7 @@ public class GenerationTask implements Runnable {
     }
 
     public long getCount() {
-        return finishedChunks.get();
+        return finishedChunks.completedCount();
     }
 
     public ChunkIterator getChunkIterator() {
