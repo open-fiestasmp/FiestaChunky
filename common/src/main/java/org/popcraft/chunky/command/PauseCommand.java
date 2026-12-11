@@ -24,7 +24,9 @@ public class PauseCommand implements ChunkyCommand {
     public void execute(final Sender sender, final CommandArguments arguments) {
         final Map<String, GenerationTask> generationTasks = chunky.getGenerationTasks();
         if (generationTasks.isEmpty()) {
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_PAUSE_NO_TASKS);
+            if (sender.isPlayer()) {
+                sender.sendMessagePrefixed(TranslationKey.FORMAT_PAUSE_NO_TASKS);
+            }
             return;
         }
         if (arguments.size() > 0) {
@@ -34,15 +36,13 @@ public class PauseCommand implements ChunkyCommand {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_WORLD_NOT_FOUND, worldName, Formatting.worlds(chunky.getServer().getWorlds()));
             } else if (!generationTasks.containsKey(world.get().getName())) {
                 sender.sendMessage(TranslationKey.HELP_PAUSE);
-            } else {
-                generationTasks.get(world.get().getName()).stop(false);
+            } else if (chunky.stopGenerationTask(world.get().getName(), false)) {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_PAUSE, world.get().getName());
             }
             return;
         }
-        for (GenerationTask generationTask : chunky.getGenerationTasks().values()) {
-            generationTask.stop(false);
-            sender.sendMessagePrefixed(TranslationKey.FORMAT_PAUSE, generationTask.getSelection().world().getName());
+        for (final String world : chunky.pauseAllGenerationTasks()) {
+            sender.sendMessagePrefixed(TranslationKey.FORMAT_PAUSE, world);
         }
     }
 
