@@ -20,6 +20,7 @@ import java.util.Deque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -33,7 +34,7 @@ public class GenerationTask implements Runnable {
     private final Shape shape;
     private final AtomicLong startTime = new AtomicLong();
     private final AtomicLong updateTime = new AtomicLong();
-    private final ChunkProgress finishedChunks = new ChunkProgress();
+    private final ChunkProgress finishedChunks = new ChunkProgress(MAX_WORKING_COUNT);
     private final Deque<Pair<Long, AtomicLong>> updateSamples = new ConcurrentLinkedDeque<>();
     private final Progress progress;
     private final RegionCache.WorldState worldState;
@@ -133,6 +134,18 @@ public class GenerationTask implements Runnable {
                 startTime.set(System.currentTimeMillis());
                 long sequence = finishedChunks.completedCount();
                 while (!admission.isStopped() && chunkIterator.hasNext()) {
+                    try {
+                        if (!finishedChunks.reserveNext(100, TimeUnit.MILLISECONDS)) {
+                            continue;
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        stop(admission.isCancelled());
+                        break;
+                    }
+                    if (admission.isStopped()) {
+                        break;
+                    }
                     final ChunkCoordinate chunk = chunkIterator.next();
                     final long chunkSequence = sequence++;
                     final int chunkCenterX = (chunk.x() << 4) + 8;
