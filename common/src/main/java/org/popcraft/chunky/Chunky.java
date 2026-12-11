@@ -267,6 +267,9 @@ public class Chunky {
         synchronized (taskLifecycleLock) {
             if (generationTasks.isEmpty() && trimTasks.isEmpty() && !taskLifecycle.hasFinishingTasks()) {
                 taskProcessLock.release();
+                if (!acceptingTasks) {
+                    taskProcessLock.close();
+                }
             }
         }
     }
