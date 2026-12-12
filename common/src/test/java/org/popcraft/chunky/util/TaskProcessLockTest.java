@@ -6,13 +6,17 @@ import org.junit.rules.TemporaryFolder;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeNoException;
 
 public class TaskProcessLockTest {
     @Rule
@@ -31,6 +35,43 @@ public class TaskProcessLockTest {
         current.release();
         assertTrue(reloaded.tryAcquire());
         reloaded.release();
+        current.close();
+        reloaded.close();
+    }
+
+    @Test
+    public void closeReleasesLockAndPreventsReuse() throws Exception {
+        final Path directory = temporaryFolder.getRoot().toPath();
+        final TaskProcessLock current = new TaskProcessLock(directory);
+        final TaskProcessLock reloaded = new TaskProcessLock(directory);
+
+        assertTrue(current.tryAcquire());
+        current.close();
+
+        assertFalse(current.tryAcquire());
+        assertTrue(reloaded.tryAcquire());
+        current.close();
+        reloaded.release();
+        reloaded.close();
+    }
+
+    @Test
+    public void rejectsSymbolicLinkLockFile() throws Exception {
+        final Path directory = temporaryFolder.getRoot().toPath();
+        final Path target = directory.resolve("outside.lock");
+        Files.createFile(target);
+        try {
+            Files.createSymbolicLink(directory.resolve("active-task.lock"), target);
+        } catch (UnsupportedOperationException | IOException | SecurityException e) {
+            assumeNoException(e);
+        }
+
+        try {
+            new TaskProcessLock(directory);
+            fail("expected symbolic-link lock file to be rejected");
+        } catch (IOException expected) {
+            assertTrue(Files.isSymbolicLink(directory.resolve("active-task.lock")));
+        }
     }
 
     @Test
@@ -90,6 +131,7 @@ public class TaskProcessLockTest {
                 }
             }
             current.release();
+            current.close();
         }
     }
 }
