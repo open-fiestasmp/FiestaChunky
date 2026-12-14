@@ -37,9 +37,10 @@ public class GenerationTask implements Runnable {
     private final Chunky chunky;
     private final Selection selection;
     private final Shape shape;
+    private final int maxWorkingCount;
     private final AtomicLong startTime = new AtomicLong();
     private final AtomicLong updateTime = new AtomicLong();
-    private final ChunkProgress finishedChunks = new ChunkProgress(MAX_WORKING_COUNT);
+    private final ChunkProgress finishedChunks;
     private final Deque<Pair<Long, AtomicLong>> updateSamples = new ConcurrentLinkedDeque<>();
     private final Progress progress;
     private final RegionCache.WorldState worldState;
@@ -63,6 +64,8 @@ public class GenerationTask implements Runnable {
     public GenerationTask(final Chunky chunky, final Selection selection) {
         this.chunky = chunky;
         this.selection = selection;
+        this.maxWorkingCount = MaxWorkingCount.get();
+        this.finishedChunks = new ChunkProgress(maxWorkingCount);
         this.chunkIterator = ChunkIteratorFactory.getChunkIterator(selection);
         this.shape = ShapeFactory.getShape(selection);
         this.progress = new Progress(selection.world().getName());
@@ -154,7 +157,6 @@ public class GenerationTask implements Runnable {
     public void run() {
         final String poolThreadName = Thread.currentThread().getName();
         Thread.currentThread().setName(String.format("Chunky-%s Thread", selection.world().getName()));
-        final int maxWorkingCount = MaxWorkingCount.get();
         final Semaphore working = new Semaphore(maxWorkingCount);
         final AtomicReference<Throwable> failure = new AtomicReference<>();
         final AtomicBoolean uncertainWork = new AtomicBoolean();
