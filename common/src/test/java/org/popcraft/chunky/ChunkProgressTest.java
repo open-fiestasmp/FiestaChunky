@@ -2,6 +2,12 @@ package org.popcraft.chunky;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
@@ -61,5 +67,47 @@ public class ChunkProgressTest {
         assertTrue(progress.reserveNext(0, TimeUnit.SECONDS));
         assertTrue(progress.reserveNext(0, TimeUnit.SECONDS));
         assertFalse(progress.reserveNext(0, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void concurrentOutOfOrderCompletionsReleaseTheWindowOnceTheGapCloses() throws Exception {
+        final int windowSize = 16;
+        final ChunkProgress progress = new ChunkProgress(windowSize);
+        for (int sequence = 0; sequence < windowSize; sequence++) {
+            assertTrue(progress.reserveNext(0, TimeUnit.SECONDS));
+        }
+
+        final CountDownLatch ready = new CountDownLatch(windowSize - 1);
+        final CountDownLatch start = new CountDownLatch(1);
+        final ExecutorService executor = Executors.newFixedThreadPool(windowSize - 1);
+        final List<Future<Long>> completions = new ArrayList<>();
+        try {
+            for (int sequence = 1; sequence < windowSize; sequence++) {
+                final long completedSequence = sequence;
+                completions.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("completion workers did not start together");
+                    }
+                    return progress.markCompleted(completedSequence);
+                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            for (final Future<Long> completion : completions) {
+                completion.get(5, TimeUnit.SECONDS);
+            }
+
+            assertEquals(0, progress.completedCount());
+            assertFalse(progress.reserveNext(0, TimeUnit.SECONDS));
+            assertEquals(windowSize, progress.markCompleted(0));
+            for (int sequence = 0; sequence < windowSize; sequence++) {
+                assertTrue(progress.reserveNext(0, TimeUnit.SECONDS));
+            }
+            assertFalse(progress.reserveNext(0, TimeUnit.SECONDS));
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
     }
 }
