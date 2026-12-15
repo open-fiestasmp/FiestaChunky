@@ -12,6 +12,14 @@ Pre-generate chunks, quickly, efficiently, and safely!
 - [Pre-generating Chunks](https://github.com/pop4959/Chunky/wiki/Pregeneration)
 - [Command Reference](https://github.com/pop4959/Chunky/wiki/Commands)
 
+## Fiesta world-tier coordination
+
+This fork keeps one process-level lock for generation and trim work. Paper's
+Fiesta world-tier offloader acquires the same lock for the full asynchronous
+offload, so a new Chunky task and a region offload cannot overlap. The Paper
+side requires this fork's `getTaskProcessLockPath()` API and fails closed when
+it is unavailable.
+
 ## Support
 
 For questions about Chunky, first try the [Wiki](https://github.com/pop4959/Chunky/wiki) to see if your question is already answered there.

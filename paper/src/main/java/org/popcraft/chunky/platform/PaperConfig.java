@@ -8,6 +8,7 @@ import org.popcraft.chunky.util.Translator;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 public class PaperConfig implements Config {
     private static final List<String> HEADER = Arrays.asList("Chunky Configuration", "https://github.com/pop4959/Chunky/wiki/Configuration");
@@ -25,6 +26,12 @@ public class PaperConfig implements Config {
     @Override
     public Path getDirectory() {
         return plugin.getDataFolder().toPath();
+    }
+
+    @Override
+    public Optional<Path> getTaskAdmissionHoldFile() {
+        final String value = plugin.getConfig().getString("task-admission-hold-file", "");
+        return value == null || value.isBlank() ? Optional.empty() : Optional.of(Path.of(value));
     }
 
     @Override

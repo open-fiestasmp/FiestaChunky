@@ -40,23 +40,12 @@ public class CancelCommand implements ChunkyCommand {
             }
             cancelAction = () -> {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_CANCEL, world.get().getName());
-                chunky.getTaskLoader().cancelTask(world.get());
-                if (chunky.getGenerationTasks().containsKey(world.get().getName())) {
-                    chunky.getGenerationTasks().remove(world.get().getName()).stop(true);
-                }
-                if (chunky.getTrimTasks().containsKey(world.get().getName())) {
-                    chunky.getTrimTasks().remove(world.get().getName()).setCancelled(true);
-                }
+                chunky.cancelTasks(world.get());
             };
         } else {
             cancelAction = () -> {
                 sender.sendMessagePrefixed(TranslationKey.FORMAT_CANCEL_ALL);
-                chunky.getTaskLoader().cancelTasks();
-                chunky.getGenerationTasks().values().forEach(generationTask -> generationTask.stop(true));
-                chunky.getGenerationTasks().clear();
-                chunky.getScheduler().cancelTasks();
-                chunky.getTrimTasks().values().forEach(trimTask -> trimTask.setCancelled(true));
-                chunky.getTrimTasks().clear();
+                chunky.cancelAllTasks();
             };
         }
         chunky.setPendingAction(sender, cancelAction);
